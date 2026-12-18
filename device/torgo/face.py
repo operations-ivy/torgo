@@ -1,8 +1,9 @@
 """torgo's face on the Whisplay's 240x280 screen: glowing vector lines.
 
-The look is an oscilloscope or a vector arcade screen in the homelab's
-Retro CRT colors: thin bright lines with a soft bloom, a faint afterglow
-from the last frame, and scanlines. The character has some attitude: small
+The look is a vector arcade screen gone pixel art, in the homelab's Retro
+CRT colors: the shapes are vector lines, drawn a big 4 px pixel wide on a
+60x70 grid with no smoothing, with a blocky glow, a faint afterglow from
+the last frame, and a seam between the big pixels. The character has some attitude: small
 dark shades by default and a sneaky smirk; the shades move with the mood
 (pulled down to peek when listening, slid down the nose when surprised,
 cracked on an error, knocked off when dizzy). Speaking turns the mouth into
@@ -28,7 +29,8 @@ from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter
 
 WIDTH = 240
 HEIGHT = 280
-BEAM_WIDTH = 3
+# The size of one of the face's big pixels, in screen pixels.
+PIXEL = 4
 
 # The Retro CRT palette (homelab-context docs/theme.md).
 BACKGROUND = "#111318"
@@ -95,11 +97,10 @@ class Stroke:
     fill: str | None = None
 
     def box(self) -> Box:
-        """Where the stroke lands on screen, the beam's width included."""
-        half = BEAM_WIDTH / 2
+        """Where the stroke can land on screen: a big pixel's slack each way."""
         across = [x for x, _ in self.points]
         down = [y for _, y in self.points]
-        return Box(min(across) - half, min(down) - half, max(across) + half, max(down) + half)
+        return Box(min(across) - PIXEL, min(down) - PIXEL, max(across) + PIXEL, max(down) + PIXEL)
 
 
 @dataclass(frozen=True)
@@ -226,11 +227,13 @@ def _peeking_eyes(
     for eye_x, eye_y in (LEFT_EYE, RIGHT_EYE):
         rim = eye_y + lowered - LENS_RADII[1] - 1
         centre = (eye_x + 8 * look_across, rim)
+        left, right = centre[0] - radius, centre[0] + radius
         if blinking:
-            strokes.append(Stroke(((centre[0] - radius, rim - 1), (centre[0] + radius, rim - 1)), color))
+            strokes.append(Stroke(((left, rim - 2), (right, rim - 2)), color))
         else:
-            half_dot = _arc(centre, (radius, radius), 180, 360, steps=12)
-            strokes.append(Stroke(half_dot, color, closed=True, fill=color))
+            # A block sitting on the rim: square pixels, square eyes.
+            block = ((left, rim - radius), (right, rim - radius), (right, rim - 2), (left, rim - 2))
+            strokes.append(Stroke(block, color, closed=True, fill=color))
     return tuple(strokes)
 
 
@@ -319,7 +322,12 @@ def _wobble(tick: int, color: str = TEXT) -> Stroke:
 def _thinking_dots(tick: int) -> tuple[Stroke, ...]:
     mouth_x, mouth_y = MOUTH
     showing = tick % 4
-    return tuple(_dot((mouth_x + 2 + 11 * place, mouth_y), 2.5, VIOLET) for place in range(showing))
+    strokes = []
+    for place in range(showing):
+        left = mouth_x + 2 + 12 * place
+        square = ((left, mouth_y - 3), (left + 6, mouth_y - 3), (left + 6, mouth_y + 3), (left, mouth_y + 3))
+        strokes.append(Stroke(square, VIOLET, closed=True, fill=VIOLET))
+    return tuple(strokes)
 
 
 def _spirals(tick: int) -> tuple[Stroke, ...]:
@@ -329,8 +337,8 @@ def _spirals(tick: int) -> tuple[Stroke, ...]:
         points = []
         for step in range(steps + 1):
             along = step / steps
-            angle = 2 * math.pi * 2.25 * along + tick * 0.6
-            radius = 3 + 15 * along
+            angle = 2 * math.pi * 1.6 * along + tick * 0.6
+            radius = 4 + 20 * along
             points.append((eye_x + radius * math.cos(angle), eye_y + radius * math.sin(angle)))
         strokes.append(Stroke(tuple(points)))
     return tuple(strokes)
@@ -342,8 +350,8 @@ def _snores(tick: int) -> tuple[Stroke, ...]:
     strokes = []
     for place in range(2):
         rise = (tick * 2 + place * 22) % 44
-        size = 7 + 3 * place
-        left = eye_x + 24 + 10 * place
+        size = 12 + 4 * place
+        left = eye_x + 22 + 14 * place
         top = eye_y - 40 - rise
         corners = ((left, top), (left + size, top), (left, top + size), (left + size, top + size))
         strokes.append(Stroke(corners, DIM))
@@ -378,7 +386,7 @@ def expression(
         case State.LISTENING:
             return Expression(
                 _shades(BLUE, lowered=14)
-                + _peeking_eyes(6, BLUE, lowered=14, gaze=look, blinking=blinking)
+                + _peeking_eyes(7, BLUE, lowered=14, gaze=look, blinking=blinking)
                 + (_brow(BLUE), _flat(BLUE, 10, offset=6))
             )
         case State.THINKING:
@@ -400,25 +408,29 @@ def expression(
         case State.SURPRISED:
             return Expression(
                 _shades(lowered=30)
-                + _peeking_eyes(9, lowered=30, gaze=look, blinking=blinking)
+                + _peeking_eyes(10, lowered=30, gaze=look, blinking=blinking)
                 + (_o((8, 11), down=12),)
             )
     raise ValueError(f"no face for {state!r}")
 
 
-# Rendering.
+# Rendering. The face is drawn on a coarse grid of PIXEL-sized pixels with no
+# smoothing, so lines step like pixel art, then blown up to the screen.
 
 
 @functools.cache
-def _scanlines() -> Image.Image:
-    """Darkens every other pixel row by 15%, like a CRT.
+def _pixel_grid() -> Image.Image:
+    """Darkens the last row and column of every big pixel, so each one shows.
 
     Cached and shared between frames: only ever read, never drawn on.
     """
     mask = Image.new("RGB", (WIDTH, HEIGHT), "white")
     draw = ImageDraw.Draw(mask)
-    for row in range(1, HEIGHT, 2):
-        draw.line([(0, row), (WIDTH, row)], fill=(217, 217, 217))
+    seam = (190, 190, 190)
+    for column in range(PIXEL - 1, WIDTH, PIXEL):
+        draw.line([(column, 0), (column, HEIGHT)], fill=seam)
+    for row in range(PIXEL - 1, HEIGHT, PIXEL):
+        draw.line([(0, row), (WIDTH, row)], fill=seam)
     return mask
 
 
@@ -430,51 +442,47 @@ def _vignette() -> Image.Image:
     return Image.merge("RGB", (shade, shade, shade))
 
 
-@functools.cache
-def _hot(color: str) -> tuple[int, int, int]:
-    """The colour pushed halfway to white: the beam's hot core."""
-    red, green, blue = Image.new("RGB", (1, 1), color).getpixel((0, 0))
-    return ((red + 255) // 2, (green + 255) // 2, (blue + 255) // 2)
+GRID_SIZE = (WIDTH // PIXEL, HEIGHT // PIXEL)
+
+
+def _on_grid(points: Iterable[Point]) -> list[Point]:
+    return [(x / PIXEL, y / PIXEL) for x, y in points]
 
 
 def _draw_glass(face: Expression) -> Image.Image:
     """The background with the shades' dark glass on it: never lit, never bloomed."""
-    image = Image.new("RGB", (WIDTH, HEIGHT), BACKGROUND)
+    image = Image.new("RGB", GRID_SIZE, BACKGROUND)
     draw = ImageDraw.Draw(image)
     for stroke in face.strokes:
         if stroke.fill == GLASS:
-            draw.polygon(list(stroke.points), fill=GLASS)
+            draw.polygon(_on_grid(stroke.points), fill=GLASS)
     return image
 
 
 def _draw_beam(face: Expression) -> Image.Image:
-    """Everything the beam lights: lines, with a hot core, and lit fills."""
-    beam = Image.new("RGB", (WIDTH, HEIGHT), "black")
+    """Everything the beam lights, a grid pixel wide: lines and lit fills."""
+    beam = Image.new("RGB", GRID_SIZE, "black")
     draw = ImageDraw.Draw(beam)
     for stroke in face.strokes:
-        points = list(stroke.points)
+        points = _on_grid(stroke.points)
         if stroke.fill and stroke.fill != GLASS:
             draw.polygon(points, fill=stroke.fill)
         if stroke.closed:
             points.append(points[0])
-        draw.line(points, fill=stroke.color, width=BEAM_WIDTH, joint="curve")
-        draw.line(points, fill=_hot(stroke.color), width=1)
+        draw.line(points, fill=stroke.color, width=1)
     return beam
 
 
 def _bloom(beam: Image.Image) -> Image.Image:
-    """A wide soft halo (blurred at half size, which is cheaper) and a tight one."""
-    small = beam.resize((WIDTH // 2, HEIGHT // 2), Image.BILINEAR)
-    wide = small.filter(ImageFilter.GaussianBlur(4)).resize((WIDTH, HEIGHT), Image.BILINEAR)
-    tight = beam.filter(ImageFilter.GaussianBlur(1.5))
-    halo = ImageChops.screen(ImageEnhance.Brightness(wide).enhance(1.4), tight)
-    return ImageChops.screen(beam, halo)
+    """A halo a pixel or two wide around the lines, blocky like the lines."""
+    halo = beam.filter(ImageFilter.GaussianBlur(1.1))
+    return ImageChops.screen(beam, ImageEnhance.Brightness(halo).enhance(1.3))
 
 
 class Screen:
     """Draws frames, each keeping a faded copy of the last: the phosphor's afterglow."""
 
-    AFTERGLOW = 0.4
+    AFTERGLOW = 0.25
 
     def __init__(self, settings: FaceSettings | None = None) -> None:
         self.settings = settings or FaceSettings()
@@ -488,9 +496,10 @@ class Screen:
         self._last_beam = beam
         lit = _bloom(beam) if self.settings.glow else beam
         # Screen, not lighter: the dark glass stays darker than the background.
-        image = ImageChops.screen(_draw_glass(face), lit)
+        small = ImageChops.screen(_draw_glass(face), lit)
+        image = small.resize((WIDTH, HEIGHT), Image.NEAREST)
         image = ImageChops.multiply(image, _vignette())
-        return ImageChops.multiply(image, _scanlines())
+        return ImageChops.multiply(image, _pixel_grid())
 
 
 def render(face: Expression, settings: FaceSettings | None = None) -> Image.Image:
