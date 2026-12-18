@@ -30,6 +30,7 @@ from torgo.conversation import (
     Failed,
     Finished,
     Gateway,
+    Missed,
     Player,
     Recorder,
     Speaking,
@@ -108,6 +109,8 @@ def _hear_the_answer(talk: Talk | None, mood: Mood, now: float) -> None:
         match event:
             case Speaking(envelope=envelope):
                 mood.speaking(envelope, ENVELOPE_STEP, now)
+            case Missed(envelope=envelope):
+                mood.missed(envelope, ENVELOPE_STEP, now)
             case Finished():
                 mood.finished(now)
             case Failed():

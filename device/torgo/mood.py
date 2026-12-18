@@ -29,12 +29,15 @@ LED = {
     State.SLEEPING: None,
     State.DIZZY: (40, 70, 120),
     State.SURPRISED: (40, 70, 120),
+    State.PUZZLED: (120, 90, 0),
 }
 # The states whose eyes show, so they blink.
 EYES_SHOW = {State.IDLE, State.LISTENING, State.SPEAKING, State.SURPRISED}
 # The states an answer's news can move on from; news reaching any other
 # state (a new press already listening, say) is stale and ignored.
-ANSWERING = {State.THINKING, State.SPEAKING}
+ANSWERING = {State.THINKING, State.SPEAKING, State.PUZZLED}
+# The states whose mouth moves with the voice.
+VOICED = {State.SPEAKING, State.PUZZLED}
 
 
 @dataclass
@@ -70,11 +73,19 @@ class Mood:
 
     def speaking(self, envelope: tuple[float, ...], step: float, now: float) -> None:
         """A sentence starts to play; `envelope` is its loudness every `step` seconds."""
+        self._voice(State.SPEAKING, envelope, step, now)
+
+    def missed(self, envelope: tuple[float, ...], step: float, now: float) -> None:
+        """Nothing was heard, and torgo says so; `envelope` as for `speaking`."""
+        self._voice(State.PUZZLED, envelope, step, now)
+
+    def _voice(self, state: State, envelope: tuple[float, ...], step: float, now: float) -> None:
+        """Play a sentence with this face; one face carries on over sentences."""
         if self.state not in ANSWERING:
             return
         self._last_activity = now
-        if self.state is not State.SPEAKING:
-            self._enter(State.SPEAKING, now)
+        if self.state is not state:
+            self._enter(state, now)
         self._envelope = envelope
         self._envelope_step = step
         self._sentence_started = now
@@ -90,8 +101,8 @@ class Mood:
             self._enter(State.ERROR, now)
 
     def level(self, now: float) -> float:
-        """How loud the voice is now, 0 to 1; 0 unless speaking."""
-        if self.state is not State.SPEAKING:
+        """How loud the voice is now, 0 to 1; 0 unless the mouth is moving."""
+        if self.state not in VOICED:
             return 0.0
         index = int((now - self._sentence_started) / self._envelope_step)
         return self._envelope[index] if 0 <= index < len(self._envelope) else 0.0

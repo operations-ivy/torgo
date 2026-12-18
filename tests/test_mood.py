@@ -56,6 +56,16 @@ def test_the_mouth_follows_the_sentence():
     assert mood.level(4.0) == 0.0
 
 
+def test_nothing_heard_looks_puzzled_while_it_says_so():
+    mood = asked(started())
+    mood.missed((0.3, 1.0), 0.1, 3.0)
+    assert mood.state is State.PUZZLED
+    assert mood.led() is not None
+    assert mood.level(3.15) == 1.0
+    mood.finished(4.0)
+    assert mood.state is State.IDLE
+
+
 def test_a_failure_shows_then_goes_back_to_idle():
     mood = asked(started())
     mood.failed(3.0)
@@ -70,6 +80,7 @@ def test_a_failure_shows_then_goes_back_to_idle():
     "news",
     [
         pytest.param(lambda mood: mood.speaking((1.0,), 0.1, 1.5), id="speaking"),
+        pytest.param(lambda mood: mood.missed((1.0,), 0.1, 1.5), id="missed"),
         pytest.param(lambda mood: mood.finished(1.5), id="finished"),
         pytest.param(lambda mood: mood.failed(1.5), id="failed"),
     ],

@@ -4,7 +4,9 @@ POST /ask with the WAV as the body. The response is one JSON object a line:
   {"heard": "what Whisper heard"}
   {"say": "a sentence", "audio": "<base64 WAV>", "ms": 1830}   (one a sentence)
   {"done": true}
-or, if something fails part way, {"error": "what went wrong"} as the last line.
+When it hears nothing, it says so: {"heard": ""}, one "say" line for MISSED
+marked "missed": true, then {"done": true}.
+Or, if something fails part way, {"error": "what went wrong"} as the last line.
 torgo plays each sentence's audio as it arrives and sends its text to the bubble.
 
 GET / is a page for setting the context fed to Claude with every question:
@@ -25,6 +27,8 @@ from .hearing import BadAudio
 from .speaking import Speech, sentences
 
 LARGEST_RECORDING = 4 * 1024 * 1024  # about two minutes at 16 kHz mono
+# What torgo says when Whisper hears nothing in the recording.
+MISSED = "Didn't catch that."
 
 
 class Ears(Protocol):
@@ -52,6 +56,13 @@ def reply(question: str, brain: Brain, voice: Voice) -> Iterator[str]:
         return
     for sentence in sentences(answer):
         yield _line(_spoken(voice.say(sentence)))
+    yield _line({"done": True})
+
+
+def missed(voice: Voice) -> Iterator[str]:
+    """Nothing was heard: say so, marked as such."""
+    yield _line({"heard": ""})
+    yield _line({**_spoken(voice.say(MISSED)), "missed": True})
     yield _line({"done": True})
 
 
@@ -106,7 +117,7 @@ def create_app(ears: Ears, brain: Brain, voice: Voice, context: ContextStore) ->
         except BadAudio as error:
             return Response(_line({"error": str(error)}), status=400, mimetype="application/x-ndjson")
         if not heard:
-            return Response(_line({"heard": ""}) + _line({"done": True}), mimetype="application/x-ndjson")
+            return Response(missed(voice), mimetype="application/x-ndjson")
 
         def stream() -> Iterator[str]:
             yield _line({"heard": heard})
