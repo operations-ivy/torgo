@@ -367,7 +367,7 @@ def _thinking_dots(tick: int) -> tuple[Stroke, ...]:
     strokes = []
     for place in range(showing):
         left = mouth_x + 2 + 12 * place
-        square = ((left, mouth_y - 3), (left + 6, mouth_y - 3), (left + 6, mouth_y + 3), (left, mouth_y + 3))
+        square = ((left, mouth_y - 2), (left + 4, mouth_y - 2), (left + 4, mouth_y + 2), (left, mouth_y + 2))
         strokes.append(Stroke(square, VIOLET, closed=True, fill=VIOLET))
     return tuple(strokes)
 
