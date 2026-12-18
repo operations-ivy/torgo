@@ -7,7 +7,7 @@ from torgo_gateway.answering import AnswerFailed
 from torgo_gateway.context import LARGEST, ContextStore
 from torgo_gateway.hearing import BadAudio
 from torgo_gateway.speaking import Speech
-from torgo_gateway.web import create_app
+from torgo_gateway.web import MISSED, create_app
 
 
 class FakeEars:
@@ -67,10 +67,15 @@ def test_the_reply_streams_by_sentence(store):
     assert lines[-1] == {"done": True}
 
 
-def test_silence_gets_no_answer(store):
+def test_silence_gets_told_it_wasnt_caught(store):
     status, lines = ask(store, ears=FakeEars(heard=""))
     assert status == 200
-    assert lines == [{"heard": ""}, {"done": True}]
+    heard, missed, done = lines
+    assert heard == {"heard": ""}
+    assert missed["say"] == MISSED
+    assert missed["missed"] is True
+    assert base64.b64decode(missed["audio"]) == MISSED.encode()
+    assert done == {"done": True}
 
 
 def test_bad_audio_is_refused(store):

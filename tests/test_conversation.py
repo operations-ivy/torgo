@@ -8,7 +8,7 @@ import wave
 import pytest
 
 from torgo import conversation
-from torgo.conversation import Conversation, Failed, Finished, Gateway, Speaking
+from torgo.conversation import Conversation, Failed, Finished, Gateway, Missed, Speaking
 
 
 def tone(seconds, loudness, rate=conversation.SAMPLE_RATE):
@@ -93,7 +93,19 @@ def test_a_question_plays_each_sentence_then_finishes():
         assert (sent.getframerate(), sent.getnchannels(), sent.getsampwidth()) == (16000, 1, 2)
 
 
-def test_a_slip_of_the_button_sends_nothing():
+def test_nothing_heard_is_said_so():
+    talk, _, player = talk_with([{"heard": ""}, {**sentence("Didn't catch that."), "missed": True}, {"done": True}])
+    talk.press()
+    talk.release(0.5)
+    talk.wait(5)
+    missed, finished = drained(talk)
+    assert isinstance(missed, Missed)
+    assert missed.envelope
+    assert finished == Finished()
+    assert len(player.played) == 1
+
+
+def test_a_bump_of_the_button_sends_nothing():
     talk, gateway, player = talk_with([sentence("Hi.")])
     talk.press()
     talk.release(conversation.SHORTEST_PRESS / 2)

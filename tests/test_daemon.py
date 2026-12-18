@@ -4,7 +4,7 @@ import random
 import pytest
 
 from torgo import daemon, face
-from torgo.conversation import Failed, Finished, Speaking
+from torgo.conversation import Failed, Finished, Missed, Speaking
 from torgo.face import State
 from torgo.mood import Mood
 
@@ -185,6 +185,23 @@ def test_a_failed_answer_shows_an_error():
     run_for(display, mood, 10, script, talk=talk)
     assert mood.state is State.ERROR
 
+
+
+def test_nothing_heard_looks_puzzled():
+    display = FakeDisplay()
+    mood = Mood(chooser=random.Random(1))
+    talk = FakeTalk()
+
+    def script(count, shown_on):
+        if count == 1:
+            shown_on.button_events.put(True)
+        if count == 4:
+            shown_on.button_events.put(False)
+        if count == 6:
+            talk.events.put(Missed((1.0,) * 10))
+
+    run_for(display, mood, 8, script, talk=talk)
+    assert mood.state is State.PUZZLED
 
 
 def test_a_release_with_no_press_is_ignored():

@@ -20,4 +20,4 @@ resources:
 
 images:
   - name: whitepatrick/torgo-gateway
-    newTag: 0.1.0
+    newTag: 0.1.1

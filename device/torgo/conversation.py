@@ -4,7 +4,7 @@ recording to the gateway, play the answer a sentence at a time.
 The daemon calls `press()` and `release()` from its frame loop and must not
 wait, so the work runs on threads; what the face should do comes back on
 `events`: `Speaking` as each sentence starts to play, then `Finished`, or
-`Failed`. A press while torgo is still answering cuts the answer off, and
+`Failed`; `Missed` when the gateway heard nothing and says so. A press while torgo is still answering cuts the answer off, and
 nothing from the old answer reaches `events` after that.
 
 Only the standard library and ALSA's `arecord` and `aplay`, so it runs on
@@ -32,8 +32,9 @@ log = logging.getLogger("torgo")
 # What the gateway hears: 16 kHz, mono, 16-bit, as it was built for.
 SAMPLE_RATE = 16000
 SAMPLE_WIDTH = 2
-# A press shorter than this is a slip, not a question; nothing is sent.
-SHORTEST_PRESS = 0.4
+# A press shorter than this is a bump, not a question; nothing is sent.
+# Anything longer goes, and if nothing was said the gateway says so.
+SHORTEST_PRESS = 0.15
 # The mouth follows the voice's loudness in steps this long, in seconds.
 ENVELOPE_STEP = 0.1
 
@@ -47,6 +48,13 @@ class Speaking:
 
 
 @dataclass(frozen=True)
+class Missed:
+    """The gateway heard nothing; its "didn't catch that" starts to play."""
+
+    envelope: tuple[float, ...]
+
+
+@dataclass(frozen=True)
 class Finished:
     """torgo is done: the answer has played, or there was nothing to send."""
 
@@ -56,7 +64,7 @@ class Failed:
     reason: str
 
 
-Event = Speaking | Finished | Failed
+Event = Speaking | Missed | Finished | Failed
 
 
 class GatewayError(Exception):
@@ -235,7 +243,9 @@ class Conversation:
                     log.info("heard: %s", message["heard"])
                 elif "say" in message:
                     wav = base64.b64decode(message["audio"])
-                    self._send(Speaking(message["say"], envelope(wav)), cancelled)
+                    loudness = envelope(wav)
+                    news = Missed(loudness) if message.get("missed") else Speaking(message["say"], loudness)
+                    self._send(news, cancelled)
                     log.info("say: %s", message["say"])
                     self._player.play(wav, cancelled)
                 elif "error" in message:

@@ -99,6 +99,7 @@ class State(enum.StrEnum):
     SLEEPING = "sleeping"
     DIZZY = "dizzy"
     SURPRISED = "surprised"
+    PUZZLED = "puzzled"
 
 
 @dataclass(frozen=True)
@@ -415,6 +416,11 @@ def expression(
             return Expression(_brackets() + left + right + _wobble(tick, TEXT))
         case State.SURPRISED:
             return _face(_wide_eye, _block(BRIGHT), BRIGHT)
+        case State.PUZZLED:
+            # ◕‿≖: one eye open, one squinting; it didn't catch that.
+            left = _round_eye(look)(LEFT_EYE, WARN)
+            right = _half_eye(RIGHT_EYE, WARN)
+            return Expression(_brackets(WARN) + left + right + _talking(level, tick, WARN))
     raise ValueError(f"no face for {state!r}")
 
 
