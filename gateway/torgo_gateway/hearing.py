@@ -26,7 +26,7 @@ def samples(wav_bytes: bytes) -> np.ndarray:
         raise BadAudio(f"not a WAV file: {error}") from error
     if shape != (SAMPLE_RATE, 1, 2):
         rate, channels, width = shape
-        raise BadAudio(f"want 16000 Hz mono 16-bit, got {rate} Hz, {channels} channel(s), {8 * width}-bit")
+        raise BadAudio(f"want {SAMPLE_RATE} Hz mono 16-bit, got {rate} Hz, {channels} channel(s), {8 * width}-bit")
     return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768
 
 

@@ -15,7 +15,8 @@ log = brick_observe.get_logger(__name__)
 def ensure_voice(voice_dir: Path, voice: str) -> Path:
     """The voice's model file, downloaded first if it isn't there yet."""
     model = voice_dir / f"{voice}.onnx"
-    if not (model.exists() and model.with_suffix(".onnx.json").exists()):
+    config = voice_dir / f"{voice}.onnx.json"
+    if not (model.exists() and config.exists()):
         # Imported here: it pulls in Piper, which takes a moment.
         from piper_tts.download_voices import download_voice
 

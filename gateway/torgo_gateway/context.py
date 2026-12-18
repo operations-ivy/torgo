@@ -6,9 +6,8 @@ it talks. It's read on every question, so a new one counts from the next
 question on.
 """
 
-import os
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 LARGEST = 256 * 1024  # bytes: longer contexts slow every answer down
@@ -31,7 +30,7 @@ class ContextStore:
     def read(self) -> Context:
         try:
             text = self.path.read_text(encoding="utf-8").strip()
-            updated = datetime.fromtimestamp(self.path.stat().st_mtime, timezone.utc)
+            updated = datetime.fromtimestamp(self.path.stat().st_mtime, UTC)
         except FileNotFoundError:
             return Context("", None)
         return Context(text, updated)
@@ -47,7 +46,7 @@ class ContextStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         partial = self.path.with_suffix(".partial")
         partial.write_text(text + "\n", encoding="utf-8")
-        os.replace(partial, self.path)
+        partial.replace(self.path)
         return self.read()
 
     def file(self) -> Path | None:

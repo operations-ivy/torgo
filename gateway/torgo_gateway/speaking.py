@@ -12,7 +12,7 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])\s+|(?<=[.!?][\"')\]])\s+")
 
 def sentences(text: str) -> list[str]:
     """The answer split into sentences, so torgo can start on the first."""
-    return [piece.strip() for piece in _SENTENCE_END.split(text.strip()) if piece.strip()]
+    return [piece for piece in map(str.strip, _SENTENCE_END.split(text.strip())) if piece]
 
 
 @dataclass(frozen=True)
@@ -32,8 +32,7 @@ class Voice:
     def say(self, sentence: str) -> Speech:
         buffer = io.BytesIO()
         with wave.open(buffer, "wb") as wav_file:
+            # Piper sets the format (set_wav_format), so the writer knows its rate.
             self._voice.synthesize_wav(sentence, wav_file)
-        wav = buffer.getvalue()
-        with wave.open(io.BytesIO(wav), "rb") as wav_file:
             milliseconds = round(1000 * wav_file.getnframes() / wav_file.getframerate())
-        return Speech(sentence, wav, milliseconds)
+        return Speech(sentence, buffer.getvalue(), milliseconds)

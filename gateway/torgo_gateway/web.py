@@ -39,7 +39,7 @@ class Voice(Protocol):
     def say(self, sentence: str) -> Speech: ...
 
 
-def _line(message: dict) -> str:
+def _line(message: dict[str, object]) -> str:
     return json.dumps(message) + "\n"
 
 
@@ -51,12 +51,19 @@ def reply(question: str, brain: Brain, voice: Voice) -> Iterator[str]:
         yield _line({"error": str(error)})
         return
     for sentence in sentences(answer):
-        speech = voice.say(sentence)
-        yield _line({"say": speech.text, "audio": base64.b64encode(speech.wav).decode(), "ms": speech.milliseconds})
+        yield _line(_spoken(voice.say(sentence)))
     yield _line({"done": True})
 
 
-def _described(context: Context) -> dict:
+def _spoken(speech: Speech) -> dict[str, object]:
+    return {"say": speech.text, "audio": base64.b64encode(speech.wav).decode(), "ms": speech.milliseconds}
+
+
+def _error(message: str, status: int) -> tuple[Response, int]:
+    return jsonify({"error": message}), status
+
+
+def _described(context: Context) -> dict[str, object]:
     return {
         "text": context.text,
         "bytes": len(context.text.encode("utf-8")),
@@ -81,11 +88,11 @@ def create_app(ears: Ears, brain: Brain, voice: Voice, context: ContextStore) ->
     def put_context() -> tuple[Response, int] | Response:
         body = request.get_json(silent=True)
         if not isinstance(body, dict) or not isinstance(body.get("text"), str):
-            return jsonify({"error": 'send {"text": "..."}'}), 400
+            return _error('send {"text": "..."}', 400)
         try:
             saved = context.write(body["text"])
         except TooLong as error:
-            return jsonify({"error": str(error)}), 413
+            return _error(str(error), 413)
         return jsonify(_described(saved))
 
     @app.get("/health")

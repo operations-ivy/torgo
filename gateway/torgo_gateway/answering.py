@@ -73,6 +73,7 @@ class Brain:
         except subprocess.TimeoutExpired as error:
             raise AnswerFailed(f"no answer in {self.timeout:.0f} s") from error
         if finished.returncode != 0:
-            detail = (finished.stderr or finished.stdout).strip().splitlines()[-1:] or ["no output"]
-            raise AnswerFailed(f"claude exited {finished.returncode}: {detail[0]}")
+            lines = (finished.stderr or finished.stdout).strip().splitlines()
+            detail = lines[-1] if lines else "no output"
+            raise AnswerFailed(f"claude exited {finished.returncode}: {detail}")
         return finished.stdout.strip()

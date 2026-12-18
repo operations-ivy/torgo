@@ -31,9 +31,10 @@ log = brick_observe.get_logger(__name__)
 def main() -> None:
     model_dir = Path(os.environ.get("MODEL_DIR", "/models"))
     voice_name = os.environ.get("VOICE", "en_US-danny-low")
-    ensure_voice(model_dir / "voices", voice_name)
+    voices_dir = model_dir / "voices"
+    ensure_voice(voices_dir, voice_name)
     ears = Ears(str(model_dir / "whisper"), os.environ.get("WHISPER_MODEL", "small.en"))
-    voice = Voice(str(model_dir / "voices"), voice_name)
+    voice = Voice(str(voices_dir), voice_name)
     context = ContextStore(Path(os.environ.get("DATA_DIR", "/data")) / "context.md")
     brain = Brain(model=os.environ.get("CLAUDE_MODEL", "haiku"), context=context.file)
     port = int(os.environ.get("PORT", "8080"))
