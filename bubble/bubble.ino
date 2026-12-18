@@ -45,15 +45,15 @@ Arduino_GFX *gfx = new Arduino_ST7789(bus, PIN_LCD_RST, 0 /* rotation */, false 
                                       PANEL_HEIGHT, 34, 0, 34, 0);
 
 // Black, and the theme's brightest colours (homelab-context docs/theme.md).
-constexpr uint16_t BLACK = RGB565(0x00, 0x00, 0x00);
-constexpr uint16_t SCANLINE = RGB565(0x0C, 0x10, 0x18);
-constexpr uint16_t TEXT = RGB565(0xD4, 0xE3, 0xF5);
-constexpr uint16_t CYAN = RGB565(0x5F, 0xC4, 0xE8);
-constexpr uint16_t ICE = RGB565(0x8A, 0xDC, 0xF5);
-constexpr uint16_t VIOLET = RGB565(0x9B, 0x60, 0xE4);
-constexpr uint16_t PINK = RGB565(0xE0, 0x7A, 0x90);
-constexpr uint16_t MINT = RGB565(0x8F, 0xD4, 0xBD);
-constexpr uint16_t DIM = RGB565(0x3A, 0x43, 0x50);
+constexpr uint16_t COLOR_BLACK = RGB565(0x00, 0x00, 0x00);
+constexpr uint16_t COLOR_SCANLINE = RGB565(0x0C, 0x10, 0x18);
+constexpr uint16_t COLOR_TEXT = RGB565(0xD4, 0xE3, 0xF5);
+constexpr uint16_t COLOR_CYAN = RGB565(0x5F, 0xC4, 0xE8);
+constexpr uint16_t COLOR_ICE = RGB565(0x8A, 0xDC, 0xF5);
+constexpr uint16_t COLOR_VIOLET = RGB565(0x9B, 0x60, 0xE4);
+constexpr uint16_t COLOR_PINK = RGB565(0xE0, 0x7A, 0x90);
+constexpr uint16_t COLOR_MINT = RGB565(0x8F, 0xD4, 0xBD);
+constexpr uint16_t COLOR_DIM = RGB565(0x3A, 0x43, 0x50);
 
 // The bubble's text: Terminus 16, 8x17 cells. Where everything goes depends
 // on the rotation (geometry.h).
@@ -216,44 +216,44 @@ void drawOutline(int16_t offset, uint16_t color) {
 }
 
 void drawFrame() {
-  gfx->fillScreen(BLACK);
+  gfx->fillScreen(COLOR_BLACK);
   for (int16_t y = 1; y < shape.height; y += 3) {  // faint scanlines behind everything
-    gfx->drawFastHLine(0, y, shape.width, SCANLINE);
+    gfx->drawFastHLine(0, y, shape.width, COLOR_SCANLINE);
   }
-  drawOutline(SHADOW, VIOLET);
+  drawOutline(SHADOW, COLOR_VIOLET);
   // Black inside the bubble and its tail, over the scanlines and the shadow.
-  gfx->fillRect(shape.left + 1, shape.top + 1, shape.right - shape.left - 1, shape.bottom - shape.top - 1, BLACK);
-  gfx->fillTriangle(shape.tailLeft, shape.top, shape.tailTipX, shape.tailTipY, shape.tailRight, shape.top, BLACK);
+  gfx->fillRect(shape.left + 1, shape.top + 1, shape.right - shape.left - 1, shape.bottom - shape.top - 1, COLOR_BLACK);
+  gfx->fillTriangle(shape.tailLeft, shape.top, shape.tailTipX, shape.tailTipY, shape.tailRight, shape.top, COLOR_BLACK);
   gfx->fillTriangle(shape.left, shape.top, shape.left + shape.chamfer, shape.top, shape.left,
-                    shape.top + shape.chamfer, BLACK);
+                    shape.top + shape.chamfer, COLOR_BLACK);
   gfx->fillTriangle(shape.right, shape.bottom, shape.right - shape.chamfer, shape.bottom, shape.right,
-                    shape.bottom - shape.chamfer, BLACK);
-  drawOutline(0, CYAN);
+                    shape.bottom - shape.chamfer, COLOR_BLACK);
+  drawOutline(0, COLOR_CYAN);
   // Pink ticks where the chamfers start, and a HUD scale down the right.
-  gfx->fillRect(shape.left - 1, shape.top + shape.chamfer, 3, 6, PINK);
-  gfx->fillRect(shape.right - 1, shape.bottom - shape.chamfer - 6, 3, 6, PINK);
+  gfx->fillRect(shape.left - 1, shape.top + shape.chamfer, 3, 6, COLOR_PINK);
+  gfx->fillRect(shape.right - 1, shape.bottom - shape.chamfer - 6, 3, 6, COLOR_PINK);
   for (int16_t y = shape.top + 24; y < shape.bottom - shape.chamfer - 12; y += 12) {
-    gfx->drawFastHLine(shape.right + 2, y, (y / 12) % 4 == 0 ? 4 : 2, DIM);
+    gfx->drawFastHLine(shape.right + 2, y, (y / 12) % 4 == 0 ? 4 : 2, COLOR_DIM);
   }
   gfx->setFont(&Terminus12Bold);
-  gfx->setTextColor(DIM);
+  gfx->setTextColor(COLOR_DIM);
   gfx->setCursor(shape.width - 7 * Terminus12BoldAdvance - 4, 14);
   gfx->print("TRG//01");
-  gfx->drawFastHLine(0, shape.statusTop - 3, shape.width, VIOLET);
+  gfx->drawFastHLine(0, shape.statusTop - 3, shape.width, COLOR_VIOLET);
 }
 
 void drawStatus() {
-  gfx->fillRect(0, shape.statusTop, shape.width, shape.height - shape.statusTop, BLACK);
+  gfx->fillRect(0, shape.statusTop, shape.width, shape.height - shape.statusTop, COLOR_BLACK);
   gfx->setFont(&Terminus12Bold);
   gfx->setCursor(4, shape.statusBaseline);
-  gfx->setTextColor(VIOLET);
+  gfx->setTextColor(COLOR_VIOLET);
   gfx->print("TORGO//");
-  gfx->setTextColor(ICE);
+  gfx->setTextColor(COLOR_ICE);
   String label = state;
   label.toUpperCase();
   gfx->print(label.substring(0, 11));
   const char *link = linked ? "LINK" : "NO LINK";
-  gfx->setTextColor(linked ? MINT : PINK);
+  gfx->setTextColor(linked ? COLOR_MINT : COLOR_PINK);
   gfx->setCursor(shape.width - 4 - static_cast<int16_t>(strlen(link)) * Terminus12BoldAdvance, shape.statusBaseline);
   gfx->print(link);
 }
@@ -262,7 +262,7 @@ int16_t cellX(int cellColumn) { return shape.textLeft + cellColumn * CELL_WIDTH;
 int16_t cellY(int cellRow) { return shape.textTop + cellRow * CELL_HEIGHT; }
 
 void clearText() {
-  gfx->fillRect(shape.textLeft, shape.textTop, shape.columns * CELL_WIDTH, shape.rows * CELL_HEIGHT, BLACK);
+  gfx->fillRect(shape.textLeft, shape.textTop, shape.columns * CELL_WIDTH, shape.rows * CELL_HEIGHT, COLOR_BLACK);
   row = 0;
   column = 0;
   cursorDrawn = false;
@@ -270,7 +270,7 @@ void clearText() {
 
 void eraseCursor() {
   if (cursorDrawn && row < shape.rows && column < shape.columns) {
-    gfx->fillRect(cellX(column), cellY(row) + 1, CELL_WIDTH, CELL_HEIGHT - 2, BLACK);
+    gfx->fillRect(cellX(column), cellY(row) + 1, CELL_WIDTH, CELL_HEIGHT - 2, COLOR_BLACK);
   }
   cursorDrawn = false;
 }
@@ -293,7 +293,7 @@ void put(char character) {
     clearText();
   }
   gfx->setFont(&Terminus16);
-  gfx->setTextColor(TEXT);
+  gfx->setTextColor(COLOR_TEXT);
   gfx->setCursor(cellX(column), cellY(row) + Terminus16Ascent);
   gfx->write(static_cast<uint8_t>(character));
   ++column;
@@ -323,7 +323,7 @@ void type(uint32_t now) {
 void blink(uint32_t now) {
   bool on = typingNow() || (now / BLINK_MS) % 2 == 0;
   if (on && !cursorDrawn) {
-    drawCursor(state == "thinking" ? VIOLET : CYAN);
+    drawCursor(state == "thinking" ? COLOR_VIOLET : COLOR_CYAN);
   } else if (!on && cursorDrawn) {
     eraseCursor();
   }
