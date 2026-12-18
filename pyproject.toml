@@ -16,7 +16,7 @@ pytest = "^8.3.5"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["device"]
+pythonpath = ["device", "tools"]
 
 [build-system]
 requires = ["poetry>=1.3.2"]
