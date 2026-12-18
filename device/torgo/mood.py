@@ -43,10 +43,11 @@ class Mood:
     asleep_backlight: int = 10
     chooser: random.Random = field(default_factory=random.Random)
     state: State = State.IDLE
-    _since: float = 0.0
-    _last_activity: float = 0.0
-    _next_blink: float = 0.0
-    _blink_until: float = 0.0
+    # Kept between calls; not for callers to set.
+    _since: float = field(default=0.0, init=False)
+    _last_activity: float = field(default=0.0, init=False)
+    _next_blink: float = field(default=0.0, init=False)
+    _blink_until: float = field(default=0.0, init=False)
 
     def start(self, now: float) -> None:
         self._enter(State.IDLE, now)

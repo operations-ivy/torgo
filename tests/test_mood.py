@@ -1,5 +1,7 @@
 import random
 
+import pytest
+
 from torgo.face import State
 from torgo.mood import BLINK_SECONDS, THINKING_SECONDS, Mood
 
@@ -48,7 +50,7 @@ def test_eyes_blink_only_where_they_show():
     for step in range(200):
         now = step * 0.05
         mood.update(now)
-        blinks += mood.blinking(now)
+        blinks += int(mood.blinking(now))
     assert blinks > 0
     mood.button_up(10.0)
     mood.update(10.0)
@@ -59,8 +61,11 @@ def test_eyes_blink_only_where_they_show():
 def test_a_blink_is_short():
     mood = started()
     mood.button_down(0.0)
-    now = 0.0
-    while not mood.blinking(now):
-        now += 0.01
+    for step in range(2000):
+        now = step * 0.01
         mood.update(now)
+        if mood.blinking(now):
+            break
+    else:
+        pytest.fail("no blink in 20 seconds")
     assert not mood.blinking(now + BLINK_SECONDS + 0.01)

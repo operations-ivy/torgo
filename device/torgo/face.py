@@ -22,7 +22,7 @@ import enum
 import functools
 import math
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import NamedTuple
 
@@ -102,13 +102,18 @@ class Stroke:
     closed: bool = False
     fill: str | None = None
     # A true circle, drawn as one: the points are its outline, for bounds.
-    round: bool = False
+    circle: bool = False
+
+    def bounds(self) -> Box:
+        """The smallest box around the stroke's points."""
+        across = [x for x, _ in self.points]
+        down = [y for _, y in self.points]
+        return Box(min(across), min(down), max(across), max(down))
 
     def box(self) -> Box:
         """Where the stroke can land on screen: a big pixel's slack each way."""
-        across = [x for x, _ in self.points]
-        down = [y for _, y in self.points]
-        return Box(min(across) - PIXEL, min(down) - PIXEL, max(across) + PIXEL, max(down) + PIXEL)
+        left, top, right, bottom = self.bounds()
+        return Box(left - PIXEL, top - PIXEL, right + PIXEL, bottom + PIXEL)
 
 
 @dataclass(frozen=True)
@@ -187,7 +192,7 @@ def _shades(
     strokes = []
     for eye_x, eye_y in (LEFT_EYE, RIGHT_EYE):
         lens = _arc((eye_x, eye_y + lowered), (LENS_RADIUS, LENS_RADIUS), steps=40)
-        strokes.append(Stroke(lens, color, closed=True, fill=GLASS, round=True))
+        strokes.append(Stroke(lens, color, closed=True, fill=GLASS, circle=True))
     left_x, right_x = LEFT_EYE[0], RIGHT_EYE[0]
     middle_x = (left_x + right_x) / 2
     bridge_y = LEFT_EYE[1] + lowered - 2
@@ -209,10 +214,7 @@ def _shades(
         strokes.append(Stroke(crack, color))
     if tilt:
         centre = (middle_x, LEFT_EYE[1] + lowered)
-        strokes = [
-            Stroke(_rotate(stroke.points, centre, tilt), stroke.color, stroke.closed, stroke.fill, stroke.round)
-            for stroke in strokes
-        ]
+        strokes = [replace(stroke, points=_rotate(stroke.points, centre, tilt)) for stroke in strokes]
     return tuple(strokes)
 
 
@@ -452,10 +454,8 @@ def _on_grid(points: Iterable[Point]) -> list[Point]:
 
 
 def _grid_box(stroke: Stroke) -> list[float]:
-    """A round stroke's bounding box on the grid, from its outline's points."""
-    across = [x / PIXEL for x, _ in stroke.points]
-    down = [y / PIXEL for _, y in stroke.points]
-    return [min(across), min(down), max(across), max(down)]
+    """A circle's bounding box on the grid, from its outline's points."""
+    return [edge / PIXEL for edge in stroke.bounds()]
 
 
 def _draw_glass(frame: Expression) -> Image.Image:
@@ -464,7 +464,7 @@ def _draw_glass(frame: Expression) -> Image.Image:
     draw = ImageDraw.Draw(image)
     for stroke in frame.strokes:
         if stroke.fill == GLASS:
-            if stroke.round:
+            if stroke.circle:
                 draw.ellipse(_grid_box(stroke), fill=GLASS)
             else:
                 draw.polygon(_on_grid(stroke.points), fill=GLASS)
@@ -479,7 +479,7 @@ def _draw_beam(frame: Expression) -> Image.Image:
         points = _on_grid(stroke.points)
         if stroke.fill and stroke.fill != GLASS:
             draw.polygon(points, fill=stroke.fill)
-        if stroke.round:
+        if stroke.circle:
             draw.ellipse(_grid_box(stroke), outline=stroke.color, width=LINE_PIXELS)
         elif stroke.closed:
             # An outline has no start or end, so no nub where a line would

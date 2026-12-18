@@ -16,7 +16,8 @@ Color = tuple[int, int, int]
 
 class Whisplay:
     def __init__(self, runtime: Path) -> None:
-        sys.path.insert(0, str(runtime))
+        if str(runtime) not in sys.path:
+            sys.path.insert(0, str(runtime))
         # PiSugar's modules, importable only once their folder is on the path.
         from pillow_compat import image_to_rgb565_bytes
         from whisplay import WhisplayBoard
@@ -35,6 +36,7 @@ class Whisplay:
         self._board.draw_image(0, 0, image.width, image.height, self._to_rgb565(image))
 
     def led(self, color: Color | None) -> None:
+        """Set the RGB LED; None turns it off."""
         if color != self._led:
             self._board.set_rgb(*(color or (0, 0, 0)))
             self._led = color

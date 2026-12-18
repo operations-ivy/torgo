@@ -1,6 +1,8 @@
 import queue
 import random
 
+import pytest
+
 from torgo import daemon, face
 from torgo.face import State
 from torgo.mood import Mood
@@ -58,7 +60,7 @@ def test_it_draws_ten_frames_a_second():
     display = FakeDisplay()
     clock = run_for(display, Mood(chooser=random.Random(1)), frames=20)
     assert len(display.frames) == 20
-    assert abs(clock.now - 2.0) < 1e-6
+    assert clock.now == pytest.approx(2.0)
     assert display.frames[0].size == (face.WIDTH, face.HEIGHT)
 
 
@@ -80,7 +82,44 @@ def test_asleep_it_slows_to_two_frames_a_second():
     mood = Mood(sleep_after=0.0, chooser=random.Random(1))
     clock = run_for(display, mood, frames=4)
     assert mood.state is State.SLEEPING
-    assert abs(clock.now - 2.0) < 1e-6
+    assert clock.now == pytest.approx(2.0)
+
+
+def test_a_press_and_release_listens_then_thinks():
+    display = FakeDisplay()
+    mood = Mood(chooser=random.Random(1))
+
+    def press_then_release(count, shown_on):
+        if count == 2:
+            shown_on.button_events.put(True)
+        if count == 4:
+            shown_on.button_events.put(False)
+
+    run_for(display, mood, frames=6, before_frame=press_then_release)
+    assert mood.state is State.THINKING
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "face: {}\n", "daemon:\n"],
+    ids=["empty file", "no daemon section", "empty daemon section"],
+)
+def test_missing_settings_fall_back_to_defaults(tmp_path, text):
+    path = tmp_path / "settings.yaml"
+    path.write_text(text)
+    assert daemon.load_settings(path).backlight == daemon.DaemonSettings().backlight
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["- a list\n", "daemon: [1, 2]\n", "daemon:\n  backlight: bright\n"],
+    ids=["not a mapping", "daemon not a mapping", "wrong type"],
+)
+def test_bad_settings_are_refused(tmp_path, text):
+    path = tmp_path / "settings.yaml"
+    path.write_text(text)
+    with pytest.raises(ValueError):
+        daemon.load_settings(path)
 
 
 def test_settings_load_from_yaml(tmp_path):

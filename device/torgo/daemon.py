@@ -10,8 +10,9 @@ exits.
 import logging
 import queue
 import signal
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -30,7 +31,7 @@ ASLEEP_FPS = 2
 
 
 class Display(Protocol):
-    button_events: "queue.SimpleQueue[bool]"
+    button_events: queue.SimpleQueue[bool]
 
     def show(self, image: Image.Image) -> None: ...
     def led(self, color: tuple[int, int, int] | None) -> None: ...
@@ -47,16 +48,31 @@ class DaemonSettings:
 
 
 def load_settings(path: Path = face.SETTINGS_PATH) -> DaemonSettings:
-    section = (yaml.safe_load(path.read_text()) or {}).get("daemon") or {}
+    document = yaml.safe_load(path.read_text()) or {}
+    if not isinstance(document, dict):
+        raise ValueError(f"{path}: the settings must be a mapping")
+    section = document.get("daemon") or {}
     if not isinstance(section, dict):
         raise ValueError(f"{path}: 'daemon' must be a mapping")
     defaults = DaemonSettings()
-    return DaemonSettings(
-        whisplay_runtime=Path(section.get("whisplay_runtime", defaults.whisplay_runtime)).expanduser(),
-        sleep_after_minutes=float(section.get("sleep_after_minutes", defaults.sleep_after_minutes)),
-        backlight=int(section.get("backlight", defaults.backlight)),
-        asleep_backlight=int(section.get("asleep_backlight", defaults.asleep_backlight)),
-    )
+    try:
+        return DaemonSettings(
+            whisplay_runtime=Path(section.get("whisplay_runtime", defaults.whisplay_runtime)).expanduser(),
+            sleep_after_minutes=float(section.get("sleep_after_minutes", defaults.sleep_after_minutes)),
+            backlight=int(section.get("backlight", defaults.backlight)),
+            asleep_backlight=int(section.get("asleep_backlight", defaults.asleep_backlight)),
+        )
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"{path}: a 'daemon' setting has the wrong type: {error}") from error
+
+
+def _drain(events: queue.SimpleQueue[bool]) -> Iterator[bool]:
+    """Every button event waiting, without blocking."""
+    while True:
+        try:
+            yield events.get_nowait()
+        except queue.Empty:
+            return
 
 
 def run(
@@ -74,12 +90,11 @@ def run(
     shown = None
     while not stopping():
         started = clock()
-        while True:
-            try:
-                pressed = display.button_events.get_nowait()
-            except queue.Empty:
-                break
-            (mood.button_down if pressed else mood.button_up)(started)
+        for pressed in _drain(display.button_events):
+            if pressed:
+                mood.button_down(started)
+            else:
+                mood.button_up(started)
         mood.update(started)
         if mood.state is not shown:
             log.info("face: %s", mood.state.value)
@@ -96,15 +111,11 @@ def run(
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     settings = load_settings()
-    stop = False
+    stop = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
 
-    def request_stop(*_) -> None:
-        nonlocal stop
-        stop = True
-
-    signal.signal(signal.SIGTERM, request_stop)
-    signal.signal(signal.SIGINT, request_stop)
-
+    # Imported here: it loads PiSugar's driver, which only works on the Pi.
     from torgo.display import Whisplay
 
     display = Whisplay(settings.whisplay_runtime)
@@ -115,7 +126,7 @@ def main() -> None:
     )
     log.info("torgo's face is up")
     try:
-        run(display, mood, face.Screen(face.load_settings()), stopping=lambda: stop)
+        run(display, mood, face.Screen(face.load_settings()), stopping=stop.is_set)
     finally:
         display.close()
         log.info("torgo's face is down")
