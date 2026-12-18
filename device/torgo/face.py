@@ -30,7 +30,9 @@ from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter
 WIDTH = 240
 HEIGHT = 280
 # The size of one of the face's big pixels, in screen pixels.
-PIXEL = 4
+PIXEL = 2
+# How many big pixels wide the beam draws its lines.
+LINE_PIXELS = 2
 
 # The Retro CRT palette (homelab-context docs/theme.md).
 BACKGROUND = "#111318"
@@ -47,11 +49,11 @@ ERROR = "#c25f73"
 # The face's layout, in pixels.
 LEFT_EYE = (84.0, 112.0)
 RIGHT_EYE = (152.0, 112.0)
-# Half the lenses' width and height: near square.
-LENS_RADII = (25.0, 21.0)
-# How square the lenses are: 2 is an oval; higher squares the corners up and
-# leaves the sides bowed out only slightly.
-LENS_SQUARENESS = 6.0
+# Half the lenses' width and height, corner to corner: near square. Multiples
+# of PIXEL, so the outline sits on the big-pixel grid.
+LENS_RADII = (24.0, 20.0)
+# How far the middle of each side bows out, in pixels; the corners stay sharp.
+LENS_BULGE = 3.0
 MOUTH = (118.0, 186.0)
 MOUTH_HALF_WIDTH = 34.0
 # Ticks between glints across the shades while idle (at about 10 frames a second).
@@ -155,21 +157,39 @@ def _arc(
     return tuple(points)
 
 
-def _squircle(centre: Point, radii: tuple[float, float], steps: int = 48) -> tuple[Point, ...]:
-    """A superellipse: a square whose sides bow out slightly, its corners rounded."""
+def _cushion(centre: Point, radii: tuple[float, float], steps: int = 10) -> tuple[Point, ...]:
+    """A square inflated slightly: the corners stay sharp, each side bows out.
+
+    Each side is a quadratic curve from corner to corner whose control point
+    sits twice LENS_BULGE out from the side's middle, so the middle moves out
+    by the bulge and the corners stay put.
+    """
     centre_x, centre_y = centre
-    radius_x, radius_y = radii
-    power = 2 / LENS_SQUARENESS
+    half_width, half_height = radii
+    corners = (
+        (centre_x - half_width, centre_y - half_height),
+        (centre_x + half_width, centre_y - half_height),
+        (centre_x + half_width, centre_y + half_height),
+        (centre_x - half_width, centre_y + half_height),
+    )
     points = []
-    for step in range(steps):
-        angle = 2 * math.pi * step / steps
-        cosine, sine = math.cos(angle), math.sin(angle)
-        points.append(
-            (
-                centre_x + radius_x * math.copysign(abs(cosine) ** power, cosine),
-                centre_y + radius_y * math.copysign(abs(sine) ** power, sine),
+    for place, (start_x, start_y) in enumerate(corners):
+        end_x, end_y = corners[(place + 1) % len(corners)]
+        middle_x, middle_y = (start_x + end_x) / 2, (start_y + end_y) / 2
+        outward_x, outward_y = middle_x - centre_x, middle_y - centre_y
+        length = math.hypot(outward_x, outward_y)
+        control_x = middle_x + 2 * LENS_BULGE * outward_x / length
+        control_y = middle_y + 2 * LENS_BULGE * outward_y / length
+        for step in range(steps):
+            along = step / steps
+            before, after = (1 - along) ** 2, along**2
+            between = 2 * (1 - along) * along
+            points.append(
+                (
+                    before * start_x + between * control_x + after * end_x,
+                    before * start_y + between * control_y + after * end_y,
+                )
             )
-        )
     return tuple(points)
 
 
@@ -204,7 +224,7 @@ def _shades(
     """Two dark, near-square lenses and a bridge; `glint` (0 to 1) sweeps a shine across."""
     strokes = []
     for eye_x, eye_y in (LEFT_EYE, RIGHT_EYE):
-        lens = _squircle((eye_x, eye_y + lowered), LENS_RADII)
+        lens = _cushion((eye_x, eye_y + lowered), LENS_RADII)
         strokes.append(Stroke(lens, color, closed=True, fill=GLASS))
     left_x, right_x = LEFT_EYE[0], RIGHT_EYE[0]
     middle_x = (left_x + right_x) / 2
@@ -247,7 +267,7 @@ def _peeking_eyes(
     look_across = gaze[0]
     strokes = []
     for eye_x, eye_y in (LEFT_EYE, RIGHT_EYE):
-        rim = eye_y + lowered - LENS_RADII[1] - 1
+        rim = eye_y + lowered - LENS_RADII[1] - LENS_BULGE - 1
         centre = (eye_x + 8 * look_across, rim)
         left, right = centre[0] - radius, centre[0] + radius
         if blinking:
@@ -407,8 +427,8 @@ def expression(
             return Expression(_shades(glint=_glint(tick)) + (_smirk(),))
         case State.LISTENING:
             return Expression(
-                _shades(BLUE, lowered=14)
-                + _peeking_eyes(7, BLUE, lowered=14, gaze=look, blinking=blinking)
+                _shades(BLUE, lowered=12)
+                + _peeking_eyes(8, BLUE, lowered=12, gaze=look, blinking=blinking)
                 + (_brow(BLUE), _flat(BLUE, 10, offset=6))
             )
         case State.THINKING:
@@ -422,15 +442,15 @@ def expression(
         case State.ERROR:
             return Expression(_shades(ERROR, cracked=True) + (_zigzag(tick, ERROR),))
         case State.LOW_BATTERY:
-            return Expression(_shades(WARN, lowered=6, tilt=-9) + (_flat(WARN, 12, offset=4),))
+            return Expression(_shades(WARN, lowered=8, tilt=-9) + (_flat(WARN, 12, offset=4),))
         case State.SLEEPING:
             return Expression(_shades(DIM) + (_flat(DIM, 8),) + _snores(tick))
         case State.DIZZY:
             return Expression(_spirals(tick) + (_wobble(tick),))
         case State.SURPRISED:
             return Expression(
-                _shades(lowered=30)
-                + _peeking_eyes(10, lowered=30, gaze=look, blinking=blinking)
+                _shades(lowered=28)
+                + _peeking_eyes(12, lowered=28, gaze=look, blinking=blinking)
                 + (_o((8, 11), down=12),)
             )
     raise ValueError(f"no face for {state!r}")
@@ -482,7 +502,7 @@ def _draw_glass(face: Expression) -> Image.Image:
 
 
 def _draw_beam(face: Expression) -> Image.Image:
-    """Everything the beam lights, a grid pixel wide: lines and lit fills."""
+    """Everything the beam lights, LINE_PIXELS big pixels wide: lines and lit fills."""
     beam = Image.new("RGB", GRID_SIZE, "black")
     draw = ImageDraw.Draw(beam)
     for stroke in face.strokes:
@@ -491,7 +511,7 @@ def _draw_beam(face: Expression) -> Image.Image:
             draw.polygon(points, fill=stroke.fill)
         if stroke.closed:
             points.append(points[0])
-        draw.line(points, fill=stroke.color, width=1)
+        draw.line(points, fill=stroke.color, width=LINE_PIXELS)
     return beam
 
 
