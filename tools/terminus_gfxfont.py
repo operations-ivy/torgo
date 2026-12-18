@@ -62,12 +62,11 @@ class Font:
     glyphs: tuple[Glyph, ...]  # FIRST to LAST
 
 
-def render(spec: FontSpec, character: str) -> Glyph:
-    font = ImageFont.truetype(str(spec.path), spec.size)
+def render(font: ImageFont.FreeTypeFont, character: str) -> Glyph:
     ascent, descent = font.getmetrics()
     advance = round(font.getlength(character))
     # Room either side, in case a glyph's ink overhangs its advance.
-    margin = spec.size
+    margin = round(font.size)
     image = Image.new("1", (advance + 2 * margin, ascent + descent + 2 * margin), 0)
     ImageDraw.Draw(image).text((margin, margin + ascent), character, font=font, fill=1, anchor="ls")
     box = image.getbbox()
@@ -80,8 +79,9 @@ def render(spec: FontSpec, character: str) -> Glyph:
 
 
 def load(spec: FontSpec) -> Font:
-    ascent, descent = ImageFont.truetype(str(spec.path), spec.size).getmetrics()
-    glyphs = tuple(render(spec, chr(code)) for code in range(FIRST, LAST + 1))
+    font = ImageFont.truetype(spec.path, spec.size)
+    ascent, descent = font.getmetrics()
+    glyphs = tuple(render(font, chr(code)) for code in range(FIRST, LAST + 1))
     return Font(spec, ascent, ascent + descent, glyphs)
 
 
@@ -92,10 +92,6 @@ def pack(bits: Iterable[bool]) -> bytes:
         sum(bit << (7 - place) for place, bit in enumerate(chunk))
         for chunk in batched(bits, 8)
     )
-
-
-def unpack(data: bytes, count: int) -> tuple[bool, ...]:
-    return tuple(bool(byte >> (7 - place) & 1) for byte in data for place in range(8))[:count]
 
 
 def c_bytes(data: bytes, indent: str = "  ") -> Iterator[str]:

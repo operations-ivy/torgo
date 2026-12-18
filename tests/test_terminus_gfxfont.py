@@ -1,4 +1,5 @@
 import pytest
+from PIL import ImageFont
 
 import terminus_gfxfont as converter
 
@@ -6,18 +7,21 @@ HAVE_FONTS = all(spec.path.is_file() for spec in converter.FONTS)
 needs_fonts = pytest.mark.skipif(not HAVE_FONTS, reason="the Terminus fonts aren't installed here (docs/theme.md)")
 
 
+def unpack(data: bytes, count: int) -> tuple[bool, ...]:
+    return tuple(bool(code >> (7 - place) & 1) for code in data for place in range(8))[:count]
+
+
 def test_bits_pack_without_padding_rows():
     bits = (True, False, True) * 5  # 15 bits: two bytes, the last one short
     data = converter.pack(bits)
     assert data == bytes([0b10110110, 0b11011010])
-    assert converter.unpack(data, len(bits)) == bits
+    assert unpack(data, len(bits)) == bits
 
 
-def test_a_space_has_no_ink():
-    spec = converter.FONTS[1]
-    if not spec.path.is_file():
-        pytest.skip("no Terminus")
-    space = converter.render(spec, " ")
+@needs_fonts
+@pytest.mark.parametrize("spec", converter.FONTS, ids=lambda spec: spec.name)
+def test_a_space_has_no_ink(spec):
+    space = converter.render(ImageFont.truetype(spec.path, spec.size), " ")
     assert (space.width, space.height, space.bits) == (0, 0, ())
     assert space.advance == spec.size // 2
 
