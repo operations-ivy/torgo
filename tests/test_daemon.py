@@ -4,6 +4,7 @@ import random
 import pytest
 
 from torgo import daemon, face
+from torgo.conversation import Failed, Finished, Speaking
 from torgo.face import State
 from torgo.mood import Mood
 
@@ -129,3 +130,71 @@ def test_settings_load_from_yaml(tmp_path):
     assert str(settings.whisplay_runtime) == "/opt/whisplay"
     assert settings.sleep_after_minutes == 2.0
     assert settings.backlight == 80
+
+
+class FakeTalk:
+    def __init__(self):
+        self.events = queue.SimpleQueue()
+        self.presses = 0
+        self.releases = []
+
+    def press(self):
+        self.presses += 1
+
+    def release(self, held_for):
+        self.releases.append(held_for)
+
+
+def test_the_button_asks_and_the_answer_moves_the_face():
+    display = FakeDisplay()
+    mood = Mood(chooser=random.Random(1))
+    talk = FakeTalk()
+    states = []
+
+    def script(count, shown_on):
+        if count == 2:
+            shown_on.button_events.put(True)
+        if count == 7:
+            shown_on.button_events.put(False)
+        if count == 9:
+            talk.events.put(Speaking("Hi.", (1.0,) * 10))
+        if count == 12:
+            talk.events.put(Finished())
+        states.append(mood.state)
+
+    daemon.run(display, mood, face.Screen(), talk, stopping=_frames(14, script, display),
+               clock=(clock := FakeClock()), pause=clock.pause)
+    assert talk.presses == 1
+    assert talk.releases == [pytest.approx(0.5)]
+    assert State.SPEAKING in states
+    assert mood.state is State.IDLE
+
+
+def test_a_failed_answer_shows_an_error():
+    display = FakeDisplay()
+    mood = Mood(chooser=random.Random(1))
+    talk = FakeTalk()
+
+    def script(count, shown_on):
+        if count == 1:
+            shown_on.button_events.put(True)
+        if count == 6:
+            shown_on.button_events.put(False)
+        if count == 8:
+            talk.events.put(Failed("no network"))
+
+    daemon.run(display, mood, face.Screen(), talk, stopping=_frames(10, script, display),
+               clock=(clock := FakeClock()), pause=clock.pause)
+    assert mood.state is State.ERROR
+
+
+def _frames(frames, before_frame, display):
+    count = 0
+
+    def stopping():
+        nonlocal count
+        before_frame(count, display)
+        count += 1
+        return count > frames
+
+    return stopping

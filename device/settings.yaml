@@ -16,3 +16,7 @@ daemon:
   # Backlight, 0-100, awake and asleep.
   backlight: 80
   asleep_backlight: 10
+  # The gateway on bricktop: hold the button, speak, let go.
+  gateway_url: https://torgo.brick.nozdormu.cloud
+  # The Whisplay's sound card, mic and speaker; plughw converts to 16 kHz mono.
+  audio_device: plughw:CARD=whisplaysound
