@@ -37,17 +37,19 @@ GRID_SIZE = (WIDTH // PIXEL, HEIGHT // PIXEL)
 # How many big pixels wide the beam draws its lines.
 LINE_PIXELS = 2
 
-# The Retro CRT palette (homelab-context docs/theme.md).
-BACKGROUND = "#111318"
-# The shades' glass: darker than the background, so the lenses read as dark.
-GLASS = "#07080b"
-TEXT = "#93b3d7"
-BRIGHT = "#d4e3f5"
-DIM = "#5a6a80"
-BLUE = "#3e9fe1"
+# The speech bubble's palette (bubble/bubble.ino), so the two screens match
+# (the user, 2026-12-18); it is the brightest of the Retro CRT theme's
+# (homelab-context docs/theme.md). The background is the bubble's scanline
+# tint, so the shades' glass can be its black and still read as darker.
+BACKGROUND = "#0c1018"
+GLASS = "#000000"
+TEXT = "#5fc4e8"  # the bubble's cyan outline
+BRIGHT = "#d4e3f5"  # the bubble's text
+DIM = "#3a4350"
+BLUE = "#8adcf5"  # the bubble's ice
 VIOLET = "#9b60e4"
-WARN = "#cfd2a8"
-ERROR = "#c25f73"
+WARN = "#8fd4bd"  # the bubble's mint
+ERROR = "#e07a90"  # the bubble's pink
 # The beam switched off: a line drawn in it cuts a gap in a lit shape.
 UNLIT = "black"
 
