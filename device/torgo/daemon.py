@@ -1,10 +1,12 @@
-"""torgo's face daemon: the face on the Whisplay from boot, with the button.
+"""torgo's daemon: the face on the Whisplay from boot, and the button that
+asks the gateway a question.
 
     python3 -m torgo.daemon      (from device/; systemd/torgo-face.service)
 
-Ten frames a second while awake, two while asleep. The button drives the
-mood (`mood.py`); SIGTERM or Ctrl-C turns the LED and backlight off and
-exits.
+Ten frames a second while awake, two while asleep. Hold the button and speak;
+let go and the recording goes to the gateway, and the answer plays a sentence
+at a time (`conversation.py`). The button and the answer drive the mood
+(`mood.py`); SIGTERM or Ctrl-C turns the LED and backlight off and exits.
 """
 
 import logging
@@ -21,6 +23,17 @@ import yaml
 from PIL import Image
 
 from torgo import face
+from torgo.conversation import (
+    ENVELOPE_STEP,
+    Conversation,
+    Event,
+    Failed,
+    Finished,
+    Gateway,
+    Player,
+    Recorder,
+    Speaking,
+)
 from torgo.face import State
 from torgo.mood import Mood
 
@@ -39,12 +52,22 @@ class Display(Protocol):
     def close(self) -> None: ...
 
 
+class Talk(Protocol):
+    events: queue.SimpleQueue[Event]
+
+    def press(self) -> None: ...
+    def release(self, held_for: float) -> None: ...
+
+
 @dataclass(frozen=True)
 class DaemonSettings:
     whisplay_runtime: Path = Path("~/Whisplay/runtime")
     sleep_after_minutes: float = 10.0
     backlight: int = 80
     asleep_backlight: int = 10
+    # The gateway on bricktop, and the Whisplay's sound card for the mic and speaker.
+    gateway_url: str = "https://torgo.brick.nozdormu.cloud"
+    audio_device: str = "plughw:CARD=whisplaysound"
 
 
 def load_settings(path: Path = face.SETTINGS_PATH) -> DaemonSettings:
@@ -61,12 +84,14 @@ def load_settings(path: Path = face.SETTINGS_PATH) -> DaemonSettings:
             sleep_after_minutes=float(section.get("sleep_after_minutes", defaults.sleep_after_minutes)),
             backlight=int(section.get("backlight", defaults.backlight)),
             asleep_backlight=int(section.get("asleep_backlight", defaults.asleep_backlight)),
+            gateway_url=str(section.get("gateway_url", defaults.gateway_url)),
+            audio_device=str(section.get("audio_device", defaults.audio_device)),
         )
     except (TypeError, ValueError) as error:
         raise ValueError(f"{path}: a 'daemon' setting has the wrong type: {error}") from error
 
 
-def _drain(events: queue.SimpleQueue[bool]) -> Iterator[bool]:
+def _drain[Item](events: queue.SimpleQueue[Item]) -> Iterator[Item]:
     """Every button event waiting, without blocking."""
     while True:
         try:
@@ -75,10 +100,39 @@ def _drain(events: queue.SimpleQueue[bool]) -> Iterator[bool]:
             return
 
 
+def _hear_the_answer(talk: Talk | None, mood: Mood, now: float) -> None:
+    """Pass the answer's news to the mood."""
+    if talk is None:
+        return
+    for event in _drain(talk.events):
+        match event:
+            case Speaking(envelope=envelope):
+                mood.speaking(envelope, ENVELOPE_STEP, now)
+            case Finished():
+                mood.finished(now)
+            case Failed():
+                mood.failed(now)
+
+
+def _press(pressed: bool, pressed_at: float | None, talk: Talk | None, mood: Mood, now: float) -> float | None:
+    """One button event; when the button went down, or None once it's up."""
+    if pressed:
+        mood.button_down(now)
+        if talk is not None:
+            talk.press()
+        return now
+    if pressed_at is not None:  # a release with no press seen (at start-up) is ignored
+        mood.button_up(now)
+        if talk is not None:
+            talk.release(now - pressed_at)
+    return None
+
+
 def run(
     display: Display,
     mood: Mood,
     screen: face.Screen,
+    talk: Talk | None = None,
     *,
     stopping: Callable[[], bool],
     clock: Callable[[], float] = time.monotonic,
@@ -87,19 +141,21 @@ def run(
     """Draw frames until `stopping()` says so."""
     mood.start(clock())
     tick = 0
-    shown = None
+    shown: State | None = None
+    pressed_at: float | None = None
     while not stopping():
         started = clock()
+        # The answer's news first: a press in the same frame then wins.
+        _hear_the_answer(talk, mood, started)
         for pressed in _drain(display.button_events):
-            if pressed:
-                mood.button_down(started)
-            else:
-                mood.button_up(started)
+            pressed_at = _press(pressed, pressed_at, talk, mood, started)
         mood.update(started)
         if mood.state is not shown:
             log.info("face: %s", mood.state.value)
             shown = mood.state
-        frame = face.expression(mood.state, tick, blinking=mood.blinking(started))
+        frame = face.expression(
+            mood.state, tick, level=mood.level(started), blinking=mood.blinking(started)
+        )
         display.show(screen.draw(frame))
         display.led(mood.led())
         display.backlight(mood.backlight())
@@ -124,9 +180,12 @@ def main() -> None:
         awake_backlight=settings.backlight,
         asleep_backlight=settings.asleep_backlight,
     )
-    log.info("torgo's face is up")
+    talk = Conversation(
+        Recorder(settings.audio_device), Gateway(settings.gateway_url), Player(settings.audio_device)
+    )
+    log.info("torgo's face is up, asking %s", settings.gateway_url)
     try:
-        run(display, mood, face.Screen(face.load_settings()), stopping=stop.is_set)
+        run(display, mood, face.Screen(face.load_settings()), talk, stopping=stop.is_set)
     finally:
         display.close()
         log.info("torgo's face is down")
