@@ -6,6 +6,10 @@ POST /ask with the WAV as the body. The response is one JSON object a line:
   {"done": true}
 or, if something fails part way, {"error": "what went wrong"} as the last line.
 torgo plays each sentence's audio as it arrives and sends its text to the bubble.
+
+GET / is a page for setting the context fed to Claude with every question:
+type it or load a file, then save. GET and PUT /context are its API (JSON,
+{"text": ...}); an empty text clears it.
 """
 
 import base64
@@ -13,9 +17,10 @@ import json
 from collections.abc import Iterator
 from typing import Protocol
 
-from flask import Flask, Response, request
+from flask import Flask, Response, jsonify, request
 
 from .answering import AnswerFailed
+from .context import LARGEST, Context, ContextStore, TooLong
 from .hearing import BadAudio
 from .speaking import Speech, sentences
 
@@ -51,9 +56,37 @@ def reply(question: str, brain: Brain, voice: Voice) -> Iterator[str]:
     yield _line({"done": True})
 
 
-def create_app(ears: Ears, brain: Brain, voice: Voice) -> Flask:
+def _described(context: Context) -> dict:
+    return {
+        "text": context.text,
+        "bytes": len(context.text.encode("utf-8")),
+        "updated": context.updated.isoformat() if context.updated else None,
+        "largest": LARGEST,
+    }
+
+
+def create_app(ears: Ears, brain: Brain, voice: Voice, context: ContextStore) -> Flask:
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = LARGEST_RECORDING
+
+    @app.get("/")
+    def page() -> Response:
+        return app.send_static_file("index.html")
+
+    @app.get("/context")
+    def get_context() -> Response:
+        return jsonify(_described(context.read()))
+
+    @app.put("/context")
+    def put_context() -> tuple[Response, int] | Response:
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("text"), str):
+            return jsonify({"error": 'send {"text": "..."}'}), 400
+        try:
+            saved = context.write(body["text"])
+        except TooLong as error:
+            return jsonify({"error": str(error)}), 413
+        return jsonify(_described(saved))
 
     @app.get("/healthz")
     def healthz() -> str:

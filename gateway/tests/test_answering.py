@@ -17,6 +17,14 @@ def test_the_command_has_no_tools_settings_or_sessions():
     assert argv[-1] == "hi"
 
 
+def test_a_context_goes_in_as_a_file(tmp_path):
+    context = tmp_path / "context.md"
+    argv = command("hi", model="haiku", persona="be brief", context=context)
+    assert argv[argv.index("--append-system-prompt-file") + 1] == str(context)
+    assert argv[-1] == "hi"
+    assert "--append-system-prompt-file" not in command("hi", model="haiku", persona="be brief")
+
+
 def finished(returncode=0, stdout="", stderr=""):
     return subprocess.CompletedProcess([], returncode, stdout, stderr)
 

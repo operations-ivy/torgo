@@ -3,6 +3,7 @@
 Settings come from the environment:
   CLAUDE_CODE_OAUTH_TOKEN  the subscription token (`claude setup-token`), read by the CLI
   MODEL_DIR       where Whisper's model and Piper's voice are kept (default /models)
+  DATA_DIR        where the context from the web page is kept (default /data)
   WHISPER_MODEL   (default small.en)
   VOICE           Piper's voice (default en_US-danny-low)
   CLAUDE_MODEL    (default haiku)
@@ -10,12 +11,14 @@ Settings come from the environment:
 """
 
 import os
+from pathlib import Path
 
 import brick_observe
 
 brick_observe.init("torgo-gateway")
 
 from .answering import Brain  # noqa: E402
+from .context import ContextStore  # noqa: E402
 from .hearing import Ears  # noqa: E402
 from .speaking import Voice  # noqa: E402
 from .web import create_app  # noqa: E402
@@ -27,10 +30,11 @@ def main() -> None:
     model_dir = os.environ.get("MODEL_DIR", "/models")
     ears = Ears(f"{model_dir}/whisper", os.environ.get("WHISPER_MODEL", "small.en"))
     voice = Voice(f"{model_dir}/voices", os.environ.get("VOICE", "en_US-danny-low"))
-    brain = Brain(model=os.environ.get("CLAUDE_MODEL", "haiku"))
+    context = ContextStore(Path(os.environ.get("DATA_DIR", "/data")) / "context.md")
+    brain = Brain(model=os.environ.get("CLAUDE_MODEL", "haiku"), context=context.file)
     port = int(os.environ.get("PORT", "8080"))
     log.info("listening on port %d", port)
-    create_app(ears, brain, voice).run(host="0.0.0.0", port=port, threaded=True)
+    create_app(ears, brain, voice, context).run(host="0.0.0.0", port=port, threaded=True)
 
 
 if __name__ == "__main__":
