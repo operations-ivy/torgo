@@ -32,11 +32,16 @@ def _voice(tick: int) -> float:
     return 0.5 + 0.5 * math.sin(tick * 0.9) * math.sin(tick * 0.37)
 
 
+def _enlarge(image: Image.Image) -> Image.Image:
+    return image.resize((face.WIDTH * SCALE, face.HEIGHT * SCALE), Image.Resampling.NEAREST)
+
+
 def _still(state: State, settings: face.FaceSettings) -> Image.Image:
+    """The state at STILL_TICK, with the afterglow of the ticks before it."""
     screen = face.Screen(settings)
-    for tick in range(STILL_TICK + 1):
-        image = screen.draw(face.expression(state, tick, level=_voice(tick)))
-    return image.resize((face.WIDTH * SCALE, face.HEIGHT * SCALE), Image.NEAREST)
+    for tick in range(STILL_TICK):
+        screen.draw(face.expression(state, tick, level=_voice(tick)))
+    return _enlarge(screen.draw(face.expression(state, STILL_TICK, level=_voice(STILL_TICK))))
 
 
 def build_sheet(settings: face.FaceSettings) -> Image.Image:
@@ -61,12 +66,13 @@ def build_sheet(settings: face.FaceSettings) -> Image.Image:
 
 
 def build_animation(settings: face.FaceSettings) -> list[Image.Image]:
-    screen = face.Screen(settings)
     frames = []
     for state in State:
+        # A fresh screen for each state, so one state's afterglow doesn't
+        # bleed into the next.
+        screen = face.Screen(settings)
         for tick in range(FRAMES_PER_STATE):
-            image = screen.draw(face.expression(state, tick, level=_voice(tick)))
-            labelled = image.resize((face.WIDTH * SCALE, face.HEIGHT * SCALE), Image.NEAREST)
+            labelled = _enlarge(screen.draw(face.expression(state, tick, level=_voice(tick))))
             ImageDraw.Draw(labelled).text((8, 8), state.value, fill=face.DIM)
             frames.append(labelled)
     return frames

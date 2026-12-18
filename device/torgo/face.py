@@ -1,14 +1,16 @@
 """torgo's face on the Whisplay's 240x280 screen: glowing vector lines.
 
 The look is a vector arcade screen gone pixel art, in the homelab's Retro
-CRT colors: the shapes are vector lines, drawn a big 4 px pixel wide on a
-60x70 grid with no smoothing, with a blocky glow, a faint afterglow from
-the last frame, and a seam between the big pixels. The character has some attitude: small
-dark shades by default and a sneaky smirk; the shades move with the mood
-(pulled down to peek when listening, slid down the nose when surprised,
-cracked on an error, knocked off when dizzy). Speaking turns the mouth into
-a waveform that moves with the voice. The face never shows text: the answer
-goes to the ESP32's speech bubble.
+CRT colors: the shapes are vector lines, drawn two big pixels thick on a
+120x140 grid of 2 px pixels with no smoothing, with a blocky glow, a faint
+afterglow from the last frame, and a seam between the big pixels.
+
+The character has some attitude: small dark shades (near-square lenses,
+sides bowed out) and a sneaky smirk by default. The shades move with the
+mood: pulled down to peek when listening, slid down the nose when
+surprised, cracked on an error, knocked off when dizzy. Speaking turns the
+mouth into a waveform that moves with the voice. The face never shows text:
+the answer goes to the ESP32's speech bubble.
 
 `expression()` turns torgo's state (plus the animation tick, the voice's
 loudness and where it's looking) into strokes, in pixels; `Screen.draw()`
@@ -31,6 +33,7 @@ WIDTH = 240
 HEIGHT = 280
 # The size of one of the face's big pixels, in screen pixels.
 PIXEL = 2
+GRID_SIZE = (WIDTH // PIXEL, HEIGHT // PIXEL)
 # How many big pixels wide the beam draws its lines.
 LINE_PIXELS = 2
 
@@ -124,17 +127,17 @@ class FaceSettings:
 
 
 def load_settings(path: Path = SETTINGS_PATH) -> FaceSettings:
-    face = (yaml.safe_load(path.read_text()) or {}).get("face") or {}
-    if not isinstance(face, dict):
+    section = (yaml.safe_load(path.read_text()) or {}).get("face") or {}
+    if not isinstance(section, dict):
         raise ValueError(f"{path}: 'face' must be a mapping")
     defaults = FaceSettings()
-    keep_clear = face.get("keep_clear", defaults.keep_clear)
+    keep_clear = section.get("keep_clear", defaults.keep_clear)
     if len(keep_clear) != 4:
         raise ValueError(f"{path}: keep_clear is [left, top, right, bottom]")
     return FaceSettings(
         keep_clear=Box(*keep_clear),
-        glow=bool(face.get("glow", defaults.glow)),
-        afterglow=bool(face.get("afterglow", defaults.afterglow)),
+        glow=bool(section.get("glow", defaults.glow)),
+        afterglow=bool(section.get("afterglow", defaults.afterglow)),
     )
 
 
@@ -204,10 +207,6 @@ def _rotate(points: Iterable[Point], centre: Point, degrees: float) -> tuple[Poi
         )
         for x, y in points
     )
-
-
-def _dot(centre: Point, radius: float, color: str) -> Stroke:
-    return Stroke(_arc(centre, (radius, radius), steps=16), color, closed=True, fill=color)
 
 
 # The parts of the face.
@@ -309,7 +308,7 @@ def _flat(color: str = TEXT, half_width: float = 16.0, offset: float = 0.0) -> S
     return Stroke(((centre_x - half_width, mouth_y), (centre_x + half_width, mouth_y)), color)
 
 
-def _o(radii: tuple[float, float], color: str = TEXT, down: float = 0.0) -> Stroke:
+def _open_mouth(radii: tuple[float, float], color: str = TEXT, down: float = 0.0) -> Stroke:
     mouth_x, mouth_y = MOUTH
     return Stroke(_arc((mouth_x, mouth_y + down), radii, steps=20), color, closed=True)
 
@@ -451,7 +450,7 @@ def expression(
             return Expression(
                 _shades(lowered=28)
                 + _peeking_eyes(12, lowered=28, gaze=look, blinking=blinking)
-                + (_o((8, 11), down=12),)
+                + (_open_mouth((8, 11), down=12),)
             )
     raise ValueError(f"no face for {state!r}")
 
@@ -484,28 +483,26 @@ def _vignette() -> Image.Image:
     return Image.merge("RGB", (shade, shade, shade))
 
 
-GRID_SIZE = (WIDTH // PIXEL, HEIGHT // PIXEL)
-
 
 def _on_grid(points: Iterable[Point]) -> list[Point]:
     return [(x / PIXEL, y / PIXEL) for x, y in points]
 
 
-def _draw_glass(face: Expression) -> Image.Image:
+def _draw_glass(frame: Expression) -> Image.Image:
     """The background with the shades' dark glass on it: never lit, never bloomed."""
     image = Image.new("RGB", GRID_SIZE, BACKGROUND)
     draw = ImageDraw.Draw(image)
-    for stroke in face.strokes:
+    for stroke in frame.strokes:
         if stroke.fill == GLASS:
             draw.polygon(_on_grid(stroke.points), fill=GLASS)
     return image
 
 
-def _draw_beam(face: Expression) -> Image.Image:
+def _draw_beam(frame: Expression) -> Image.Image:
     """Everything the beam lights, LINE_PIXELS big pixels wide: lines and lit fills."""
     beam = Image.new("RGB", GRID_SIZE, "black")
     draw = ImageDraw.Draw(beam)
-    for stroke in face.strokes:
+    for stroke in frame.strokes:
         points = _on_grid(stroke.points)
         if stroke.fill and stroke.fill != GLASS:
             draw.polygon(points, fill=stroke.fill)
@@ -530,20 +527,20 @@ class Screen:
         self.settings = settings or FaceSettings()
         self._last_beam: Image.Image | None = None
 
-    def draw(self, face: Expression) -> Image.Image:
-        beam = _draw_beam(face)
+    def draw(self, frame: Expression) -> Image.Image:
+        beam = _draw_beam(frame)
         if self.settings.afterglow and self._last_beam is not None:
             fading = ImageEnhance.Brightness(self._last_beam).enhance(self.AFTERGLOW)
             beam = ImageChops.lighter(beam, fading)
         self._last_beam = beam
         lit = _bloom(beam) if self.settings.glow else beam
         # Screen, not lighter: the dark glass stays darker than the background.
-        small = ImageChops.screen(_draw_glass(face), lit)
-        image = small.resize((WIDTH, HEIGHT), Image.NEAREST)
+        small = ImageChops.screen(_draw_glass(frame), lit)
+        image = small.resize((WIDTH, HEIGHT), Image.Resampling.NEAREST)
         image = ImageChops.multiply(image, _vignette())
         return ImageChops.multiply(image, _pixel_grid())
 
 
-def render(face: Expression, settings: FaceSettings | None = None) -> Image.Image:
+def render(frame: Expression, settings: FaceSettings | None = None) -> Image.Image:
     """One frame on its own, with no afterglow from an earlier one."""
-    return Screen(settings).draw(face)
+    return Screen(settings).draw(frame)

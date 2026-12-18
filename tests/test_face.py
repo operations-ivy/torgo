@@ -98,5 +98,5 @@ def test_settings_load_from_yaml(tmp_path):
 def test_settings_refuse_a_short_keep_clear(tmp_path):
     path = tmp_path / "settings.yaml"
     path.write_text("face:\n  keep_clear: [1, 2, 3]\n")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="keep_clear"):
         face.load_settings(path)
