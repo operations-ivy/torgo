@@ -39,7 +39,7 @@ torgo to the bubble:
 | `"hello": true` | asks for a `hello` back |
 | `"bubble": "<text>", "ms": <n>` | types a sentence out over `n` ms, after the last one; when a page fills, a new one starts. The text should be ASCII: anything else shows as `?` |
 | `"clear": true` | empties the bubble (a new question) |
-| `"state": "<face state>"` | the face's state (`idle`, `listening`, `thinking`, ...); `thinking` turns the cursor violet |
+| `"state": "<face state>"` | the face's state (`idle`, `listening`, `thinking`, ...); `thinking` turns the cursor violet, and `sleeping` redraws the page in a dark grey (half the face's sleeping grey) with no glow, until torgo wakes |
 | `"backlight": <0-100>` | the screen's brightness |
 | `"rotation": <0-3>` | which way up the screen is, a quarter turn at a time clockwise from the panel upright. It starts at 1, landscape, since the bubble sits on its side; torgo sends `bubble_rotation` from `settings.yaml`, so a wrong guess needs no new build |
 | `"beat": <n>` | torgo's heartbeat |
