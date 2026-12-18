@@ -12,23 +12,24 @@ static void expect(bool good, const char *what) {
   }
 }
 
+// Terminus 20: 10x21 cells.
 static void fits(const bubble::Geometry &shape, const char *what) {
-  // Terminus 16: 8x17 cells.
-  expect(shape.textLeft + shape.columns * 8 <= shape.right - bubble::MARGIN + 7, what);
-  expect(shape.textTop + shape.rows * 17 <= shape.bottom, what);
-  expect(shape.bottom < shape.statusTop - 3, what);  // the line above the status
-  expect(shape.statusBaseline < shape.height, what);
-  expect(shape.tailTipY < shape.top && shape.tailRight < shape.right, what);
+  expect(shape.textLeft >= bubble::MARGIN && shape.textTop >= bubble::MARGIN, what);
+  expect(shape.textLeft + shape.columns * 10 <= shape.width - bubble::MARGIN, what);
+  expect(shape.textTop + shape.rows * 21 <= shape.height - bubble::MARGIN, what);
+  // Centred: the same space either side, give or take a pixel.
+  int spareX = shape.width - shape.columns * 10;
+  expect(shape.textLeft == spareX / 2, what);
 }
 
 int main() {
-  bubble::Geometry upright = bubble::geometryFor(172, 320, 8, 17);
-  expect(upright.columns == 17 && upright.rows == 13, "upright: 17x13");
-  fits(upright, "upright fits");
-
-  bubble::Geometry sideways = bubble::geometryFor(320, 172, 8, 17);
-  expect(sideways.columns == 36 && sideways.rows == 5, "sideways: 36x5");
+  bubble::Geometry sideways = bubble::geometryFor(320, 172, 10, 21);
+  expect(sideways.columns == 30 && sideways.rows == 7, "sideways: 30x7");
   fits(sideways, "sideways fits");
+
+  bubble::Geometry upright = bubble::geometryFor(172, 320, 10, 21);
+  expect(upright.columns == 16 && upright.rows == 14, "upright: 16x14");
+  fits(upright, "upright fits");
 
   if (failures == 0) {
     std::puts("ok");

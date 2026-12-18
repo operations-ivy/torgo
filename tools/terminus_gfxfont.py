@@ -8,10 +8,10 @@ character is drawn at that size, trimmed to its ink and packed as an
 Adafruit GFX font (`GFXfont`), which GFX Library for Arduino draws with
 `setFont()`. ASCII only: torgo folds what it sends to ASCII first.
 
-The fonts are the theme's (homelab-context `docs/theme.md`): Debian's
-`fonts-terminus` for the regular weight, TerminusTTF-Bold in
-`~/.local/share/fonts` for the bold. Both are OFL 1.1
-(`bubble/OFL-terminus.txt`).
+The font is the theme's (homelab-context `docs/theme.md`): Debian's
+`fonts-terminus`, OFL 1.1 (`bubble/OFL-terminus.txt`). Only 20 px since
+the bubble became text alone (Terminus has no 19: its sizes are 12, 14,
+16, 18, 20, 22, 24, 28 and 32).
 """
 
 import sys
@@ -23,7 +23,6 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 REGULAR = Path("/usr/share/fonts/truetype/terminus/TerminusTTF-4.46.0.ttf")
-BOLD = Path.home() / ".local/share/fonts/TerminusTTF-Bold-4.49.3.ttf"
 OUT = Path(__file__).resolve().parent.parent / "bubble" / "terminus_fonts.h"
 
 FIRST = 0x20
@@ -32,15 +31,13 @@ LAST = 0x7E
 
 @dataclass(frozen=True)
 class FontSpec:
-    name: str  # the C name: Terminus16, Terminus12Bold, ...
+    name: str  # the C name: Terminus20, ...
     path: Path
     size: int  # in pixels: one of Terminus' own sizes
 
 
 FONTS = (
-    FontSpec("Terminus12Bold", BOLD, 12),
-    FontSpec("Terminus16", REGULAR, 16),
-    FontSpec("Terminus16Bold", BOLD, 16),
+    FontSpec("Terminus20", REGULAR, 20),
 )
 
 

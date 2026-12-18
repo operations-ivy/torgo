@@ -17,7 +17,7 @@
 #include "terminus_fonts.h"
 #include "touch.h"
 
-constexpr const char *FIRMWARE_VERSION = "0.1.2";
+constexpr const char *FIRMWARE_VERSION = "0.2.0";
 
 // The board's wiring, from Waveshare's examples.
 constexpr int8_t PIN_LCD_DC = 15;
@@ -44,16 +44,11 @@ Arduino_DataBus *bus = new Arduino_HWSPI(PIN_LCD_DC, PIN_LCD_CS, PIN_LCD_SCK, PI
 Arduino_GFX *gfx = new Arduino_ST7789(bus, PIN_LCD_RST, 0 /* rotation */, false /* IPS */, PANEL_WIDTH,
                                       PANEL_HEIGHT, 34, 0, 34, 0);
 
-// Black, and the theme's brightest colours (homelab-context docs/theme.md).
+// Black, the text, and the cursor's two colours: cyan, violet while thinking.
 constexpr uint16_t COLOR_BLACK = RGB565(0x00, 0x00, 0x00);
-constexpr uint16_t COLOR_SCANLINE = RGB565(0x0C, 0x10, 0x18);
 constexpr uint16_t COLOR_TEXT = RGB565(0xD4, 0xE3, 0xF5);
 constexpr uint16_t COLOR_CYAN = RGB565(0x5F, 0xC4, 0xE8);
-constexpr uint16_t COLOR_ICE = RGB565(0x8A, 0xDC, 0xF5);
 constexpr uint16_t COLOR_VIOLET = RGB565(0x9B, 0x60, 0xE4);
-constexpr uint16_t COLOR_PINK = RGB565(0xE0, 0x7A, 0x90);
-constexpr uint16_t COLOR_MINT = RGB565(0x8F, 0xD4, 0xBD);
-constexpr uint16_t COLOR_DIM = RGB565(0x3A, 0x43, 0x50);
 // A cyan glow under the text, falling away over two pixels like the face's
 // bloom, so the two screens meet halfway (the user, 2026-12-18: 0.1.1's one
 // faint ring wasn't fuzzy enough).
@@ -61,16 +56,15 @@ constexpr uint16_t COLOR_HALO_NEAR = RGB565(0x2E, 0x62, 0x74);
 constexpr uint16_t COLOR_HALO_FAR = RGB565(0x14, 0x2C, 0x35);
 constexpr int16_t HALO_REACH = 2;
 
-// The bubble's text: Terminus 16, 8x17 cells. Where everything goes depends
-// on the rotation (geometry.h).
-constexpr int16_t CELL_WIDTH = Terminus16Advance;
-constexpr int16_t CELL_HEIGHT = Terminus16LineHeight;
-constexpr int16_t SHADOW = 3;
+// Nothing on the screen but the text (the user, 2026-12-18): Terminus 20,
+// 10x21 cells, over the whole screen; where depends on the rotation
+// (geometry.h).
+constexpr int16_t CELL_WIDTH = Terminus20Advance;
+constexpr int16_t CELL_HEIGHT = Terminus20LineHeight;
 uint8_t rotation = DEFAULT_ROTATION;
 bubble::Geometry shape{};
 
 constexpr uint32_t BEAT_MS = 2000;  // a heartbeat this often, both ways
-constexpr uint32_t LINK_LOST_MS = 3 * BEAT_MS;  // no word from torgo this long: say so
 constexpr uint32_t BLINK_MS = 500;
 constexpr size_t LONGEST_LINE = 4096;  // a longer line from torgo is dropped
 
@@ -87,8 +81,6 @@ int column = 0;
 bool cursorDrawn = false;
 char previous = 0;  // the last character on this line, redrawn over the next one's glow
 String state = "idle";
-bool linked = false;
-uint32_t lastHeard = 0;
 uint32_t lastBeat = 0;
 uint32_t beats = 0;
 String incoming;
@@ -194,76 +186,7 @@ void lcd_reg_init() {
   bus->batchOperation(init_operations, sizeof(init_operations));
 }
 
-// Drawing.
-
-struct Point {
-  int16_t x;
-  int16_t y;
-};
-
-void drawOutline(int16_t offset, uint16_t color) {
-  // Clockwise from the top-left chamfer, its tail included.
-  const Point outline[] = {
-    {shape.left, static_cast<int16_t>(shape.top + shape.chamfer)},
-    {static_cast<int16_t>(shape.left + shape.chamfer), shape.top},
-    {shape.tailLeft, shape.top},
-    {shape.tailTipX, shape.tailTipY},
-    {shape.tailRight, shape.top},
-    {shape.right, shape.top},
-    {shape.right, static_cast<int16_t>(shape.bottom - shape.chamfer)},
-    {static_cast<int16_t>(shape.right - shape.chamfer), shape.bottom},
-    {shape.left, shape.bottom},
-  };
-  constexpr size_t corners = sizeof(outline) / sizeof(outline[0]);
-  for (size_t index = 0; index < corners; ++index) {
-    const Point &from = outline[index];
-    const Point &to = outline[(index + 1) % corners];
-    gfx->drawLine(from.x + offset, from.y + offset, to.x + offset, to.y + offset, color);
-  }
-}
-
-void drawFrame() {
-  gfx->fillScreen(COLOR_BLACK);
-  for (int16_t y = 1; y < shape.height; y += 3) {  // faint scanlines behind everything
-    gfx->drawFastHLine(0, y, shape.width, COLOR_SCANLINE);
-  }
-  drawOutline(SHADOW, COLOR_VIOLET);
-  // Black inside the bubble and its tail, over the scanlines and the shadow.
-  gfx->fillRect(shape.left + 1, shape.top + 1, shape.right - shape.left - 1, shape.bottom - shape.top - 1, COLOR_BLACK);
-  gfx->fillTriangle(shape.tailLeft, shape.top, shape.tailTipX, shape.tailTipY, shape.tailRight, shape.top, COLOR_BLACK);
-  gfx->fillTriangle(shape.left, shape.top, shape.left + shape.chamfer, shape.top, shape.left,
-                    shape.top + shape.chamfer, COLOR_BLACK);
-  gfx->fillTriangle(shape.right, shape.bottom, shape.right - shape.chamfer, shape.bottom, shape.right,
-                    shape.bottom - shape.chamfer, COLOR_BLACK);
-  drawOutline(0, COLOR_CYAN);
-  // Pink ticks where the chamfers start, and a HUD scale down the right.
-  gfx->fillRect(shape.left - 1, shape.top + shape.chamfer, 3, 6, COLOR_PINK);
-  gfx->fillRect(shape.right - 1, shape.bottom - shape.chamfer - 6, 3, 6, COLOR_PINK);
-  for (int16_t y = shape.top + 24; y < shape.bottom - shape.chamfer - 12; y += 12) {
-    gfx->drawFastHLine(shape.right + 2, y, (y / 12) % 4 == 0 ? 4 : 2, COLOR_DIM);
-  }
-  gfx->setFont(&Terminus12Bold);
-  gfx->setTextColor(COLOR_DIM);
-  gfx->setCursor(shape.width - 7 * Terminus12BoldAdvance - 4, 14);
-  gfx->print("TRG//01");
-  gfx->drawFastHLine(0, shape.statusTop - 3, shape.width, COLOR_VIOLET);
-}
-
-void drawStatus() {
-  gfx->fillRect(0, shape.statusTop, shape.width, shape.height - shape.statusTop, COLOR_BLACK);
-  gfx->setFont(&Terminus12Bold);
-  gfx->setCursor(4, shape.statusBaseline);
-  gfx->setTextColor(COLOR_VIOLET);
-  gfx->print("TORGO//");
-  gfx->setTextColor(COLOR_ICE);
-  String label = state;
-  label.toUpperCase();
-  gfx->print(label.substring(0, 11));
-  const char *link = linked ? "LINK" : "NO LINK";
-  gfx->setTextColor(linked ? COLOR_MINT : COLOR_PINK);
-  gfx->setCursor(shape.width - 4 - static_cast<int16_t>(strlen(link)) * Terminus12BoldAdvance, shape.statusBaseline);
-  gfx->print(link);
-}
+// Drawing: only the text, on black.
 
 int16_t cellX(int cellColumn) { return shape.textLeft + cellColumn * CELL_WIDTH; }
 int16_t cellY(int cellRow) { return shape.textTop + cellRow * CELL_HEIGHT; }
@@ -305,9 +228,9 @@ void put(char character) {
   if (row >= shape.rows) {  // the page is full: a new one
     clearText();
   }
-  gfx->setFont(&Terminus16);
+  gfx->setFont(&Terminus20);
   int16_t left = cellX(column);
-  int16_t baseline = cellY(row) + Terminus16Ascent;
+  int16_t baseline = cellY(row) + Terminus20Ascent;
   if (character != ' ') {
     // The glow first, the far ring then the near one, then the character.
     constexpr int8_t FAR[][2] = {{-2, 0}, {2, 0}, {0, -2}, {0, 2}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
@@ -447,9 +370,8 @@ void setRotation(uint8_t turned) {
   gfx->setRotation(rotation);
   shape = bubble::geometryFor(gfx->width(), gfx->height(), CELL_WIDTH, CELL_HEIGHT);
   typing = Typing();
-  drawFrame();
+  gfx->fillScreen(COLOR_BLACK);
   clearText();
-  drawStatus();
 }
 
 void handle(const String &line, uint32_t now) {
@@ -457,7 +379,6 @@ void handle(const String &line, uint32_t now) {
   if (deserializeJson(message, line) != DeserializationError::Ok || !message.is<JsonObject>()) {
     return;
   }
-  lastHeard = now;
   if (message["hello"].is<bool>()) {
     sendHello();
   }
@@ -476,8 +397,7 @@ void handle(const String &line, uint32_t now) {
     String next = message["state"].as<const char *>();
     if (next != state) {
       state = next;
-      eraseCursor();
-      drawStatus();
+      eraseCursor();  // it comes back in the state's colour
     }
   }
   if (message["backlight"].is<int>()) {
@@ -530,11 +450,6 @@ void loop() {
   readTouch(now);
   type(now);
   blink(now);
-  bool heard = lastHeard != 0 && now - lastHeard < LINK_LOST_MS;
-  if (heard != linked) {
-    linked = heard;
-    drawStatus();
-  }
   if (now - lastBeat >= BEAT_MS) {
     lastBeat = now;
     sendBeat();
