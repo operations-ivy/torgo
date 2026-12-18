@@ -12,12 +12,15 @@
 #include <Wire.h>
 #include <esp_lcd_touch_axs5106l.h>
 
+#include <string>
+#include <vector>
+
 #include "geometry.h"
 #include "layout.h"
 #include "terminus_fonts.h"
 #include "touch.h"
 
-constexpr const char *FIRMWARE_VERSION = "0.2.0";
+constexpr const char *FIRMWARE_VERSION = "0.2.1";
 
 // The board's wiring, from Waveshare's examples.
 constexpr int8_t PIN_LCD_DC = 15;
@@ -54,6 +57,9 @@ constexpr uint16_t COLOR_VIOLET = RGB565(0x9B, 0x60, 0xE4);
 // faint ring wasn't fuzzy enough).
 constexpr uint16_t COLOR_HALO_NEAR = RGB565(0x2E, 0x62, 0x74);
 constexpr uint16_t COLOR_HALO_FAR = RGB565(0x14, 0x2C, 0x35);
+// While torgo sleeps, the text goes the face's sleeping grey, unlit (the
+// user, 2026-12-18), as the face does; the backlight dims as well.
+constexpr uint16_t COLOR_ASLEEP = RGB565(0x3A, 0x43, 0x50);
 constexpr int16_t HALO_REACH = 2;
 
 // Nothing on the screen but the text (the user, 2026-12-18): Terminus 20,
@@ -79,7 +85,7 @@ Typing typing;
 int row = 0;
 int column = 0;
 bool cursorDrawn = false;
-char previous = 0;  // the last character on this line, redrawn over the next one's glow
+std::vector<std::string> page;  // what's on the screen, a line each, to draw it again
 String state = "idle";
 uint32_t lastBeat = 0;
 uint32_t beats = 0;
@@ -195,7 +201,7 @@ void clearText() {
   // Wider all round than the cells: the glow reaches that far.
   gfx->fillRect(shape.textLeft - HALO_REACH, shape.textTop - HALO_REACH, shape.columns * CELL_WIDTH + 2 * HALO_REACH,
                 shape.rows * CELL_HEIGHT + 2 * HALO_REACH, COLOR_BLACK);
-  previous = 0;
+  page.assign(shape.rows, std::string());
   row = 0;
   column = 0;
   cursorDrawn = false;
@@ -217,12 +223,64 @@ void drawCursor(uint16_t color) {
   }
 }
 
+bool asleep() { return state == "sleeping"; }
+
+// The glow around a character, the far ring then the near one.
+void drawGlow(char character, int16_t left, int16_t baseline) {
+  constexpr int8_t FAR[][2] = {{-2, 0}, {2, 0}, {0, -2}, {0, 2}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
+  constexpr int8_t NEAR[][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+  gfx->setTextColor(COLOR_HALO_FAR);
+  for (const auto &offset : FAR) {
+    gfx->setCursor(left + offset[0], baseline + offset[1]);
+    gfx->write(static_cast<uint8_t>(character));
+  }
+  gfx->setTextColor(COLOR_HALO_NEAR);
+  for (const auto &offset : NEAR) {
+    gfx->setCursor(left + offset[0], baseline + offset[1]);
+    gfx->write(static_cast<uint8_t>(character));
+  }
+}
+
+void drawCharacter(char character, int16_t left, int16_t baseline) {
+  gfx->setTextColor(asleep() ? COLOR_ASLEEP : COLOR_TEXT);
+  gfx->setCursor(left, baseline);
+  gfx->write(static_cast<uint8_t>(character));
+}
+
+int16_t baselineOf(int cellRow) { return cellY(cellRow) + Terminus20Ascent; }
+
+// Everything on the page again, lit or asleep: every glow first, then every
+// character, so no glow lands on a character.
+void redrawPage() {
+  gfx->fillRect(shape.textLeft - HALO_REACH, shape.textTop - HALO_REACH, shape.columns * CELL_WIDTH + 2 * HALO_REACH,
+                shape.rows * CELL_HEIGHT + 2 * HALO_REACH, COLOR_BLACK);
+  cursorDrawn = false;
+  gfx->setFont(&Terminus20);
+  for (bool glow : {true, false}) {
+    if (glow && asleep()) {
+      continue;
+    }
+    for (int line = 0; line < static_cast<int>(page.size()); ++line) {
+      for (int cell = 0; cell < static_cast<int>(page[line].size()); ++cell) {
+        char character = page[line][cell];
+        if (character == ' ') {
+          continue;
+        }
+        if (glow) {
+          drawGlow(character, cellX(cell), baselineOf(line));
+        } else {
+          drawCharacter(character, cellX(cell), baselineOf(line));
+        }
+      }
+    }
+  }
+}
+
 void put(char character) {
   eraseCursor();
   if (character == '\n') {
     ++row;
     column = 0;
-    previous = 0;
     return;
   }
   if (row >= shape.rows) {  // the page is full: a new one
@@ -230,31 +288,16 @@ void put(char character) {
   }
   gfx->setFont(&Terminus20);
   int16_t left = cellX(column);
-  int16_t baseline = cellY(row) + Terminus20Ascent;
-  if (character != ' ') {
-    // The glow first, the far ring then the near one, then the character.
-    constexpr int8_t FAR[][2] = {{-2, 0}, {2, 0}, {0, -2}, {0, 2}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
-    constexpr int8_t NEAR[][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
-    gfx->setTextColor(COLOR_HALO_FAR);
-    for (const auto &offset : FAR) {
-      gfx->setCursor(left + offset[0], baseline + offset[1]);
-      gfx->write(static_cast<uint8_t>(character));
-    }
-    gfx->setTextColor(COLOR_HALO_NEAR);
-    for (const auto &offset : NEAR) {
-      gfx->setCursor(left + offset[0], baseline + offset[1]);
-      gfx->write(static_cast<uint8_t>(character));
+  int16_t baseline = baselineOf(row);
+  if (character != ' ' && !asleep()) {
+    drawGlow(character, left, baseline);
+    if (column > 0 && page[row].back() != ' ') {
+      // This glow reaches into the last character's cell: put it back on top.
+      drawCharacter(page[row].back(), cellX(column - 1), baseline);
     }
   }
-  gfx->setTextColor(COLOR_TEXT);
-  if (previous != 0 && previous != ' ' && column > 0) {
-    // This glow reaches into the last character's cell: put it back on top.
-    gfx->setCursor(cellX(column - 1), baseline);
-    gfx->write(static_cast<uint8_t>(previous));
-  }
-  gfx->setCursor(left, baseline);
-  gfx->write(static_cast<uint8_t>(character));
-  previous = character;
+  drawCharacter(character, left, baseline);
+  page[row].push_back(character);
   ++column;
 }
 
@@ -282,7 +325,7 @@ void type(uint32_t now) {
 void blink(uint32_t now) {
   bool on = typingNow() || (now / BLINK_MS) % 2 == 0;
   if (on && !cursorDrawn) {
-    drawCursor(state == "thinking" ? COLOR_VIOLET : COLOR_CYAN);
+    drawCursor(asleep() ? COLOR_ASLEEP : state == "thinking" ? COLOR_VIOLET : COLOR_CYAN);
   } else if (!on && cursorDrawn) {
     eraseCursor();
   }
@@ -396,8 +439,12 @@ void handle(const String &line, uint32_t now) {
   if (message["state"].is<const char *>()) {
     String next = message["state"].as<const char *>();
     if (next != state) {
-      state = next;
+      bool wasAsleep = asleep();
       eraseCursor();  // it comes back in the state's colour
+      state = next;
+      if (asleep() != wasAsleep) {
+        redrawPage();  // dimmed for sleep, lit again on waking
+      }
     }
   }
   if (message["backlight"].is<int>()) {
