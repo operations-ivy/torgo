@@ -1,0 +1,25 @@
+# The tests on every pull request and every push to main. The job's name,
+# "tests", becomes a required status check on main once it has run.
+name: tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    name: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install poetry==2.1.2
+      - run: poetry install --no-interaction
+      - run: poetry run pytest -q
