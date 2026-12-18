@@ -20,21 +20,30 @@ from torgo.bubble import ascii_text
 
 CLICK_SECONDS = 0.008
 CLICK_DECAY = 0.0015  # seconds for a click to fall to 1/e
+# Played at this speed: 0.5 is half speed, an octave down (the user, 2026-12-18),
+# and twice as long.
+PITCH = 0.5
 # Each click a little louder or softer, a little early or late, as fingers are.
 LOUDNESS_SPREAD = 0.35
 TIMING_SPREAD = 0.012
 FULL_SCALE = 32767
 
 
-def click(rate: int, chooser: random.Random) -> list[float]:
+def click(rate: int, chooser: random.Random, pitch: float = PITCH) -> list[float]:
     """One click: a burst of noise, high-passed so it ticks rather than hisses,
-    falling away fast. Peak about 1."""
-    length = max(1, round(rate * CLICK_SECONDS))
-    noise = [chooser.uniform(-1.0, 1.0) for _ in range(length + 1)]
-    return [
-        (noise[index + 1] - noise[index]) / 2 * math.exp(-index / (rate * CLICK_DECAY))
-        for index in range(length)
-    ]
+    falling away fast, played at `pitch` speed (resampled). Peak about 1."""
+    length = max(1, round(rate * CLICK_SECONDS / pitch))
+    steps = int(length * pitch) + 2
+    noise = [chooser.uniform(-1.0, 1.0) for _ in range(steps + 1)]
+    tick = [(noise[step + 1] - noise[step]) / 2 for step in range(steps)]
+    sound = []
+    for index in range(length):
+        position = index * pitch
+        lower = int(position)
+        between = position - lower
+        level = tick[lower] * (1 - between) + tick[lower + 1] * between
+        sound.append(level * math.exp(-position / (rate * CLICK_DECAY)))
+    return sound
 
 
 def click_times(text: str, seconds: float) -> list[float]:

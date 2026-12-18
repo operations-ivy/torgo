@@ -6,7 +6,7 @@ import wave
 import pytest
 
 from torgo import conversation
-from torgo.keystrokes import CLICK_SECONDS, Keystrokes, click, click_times, with_keystrokes
+from torgo.keystrokes import CLICK_SECONDS, PITCH, Keystrokes, click, click_times, with_keystrokes
 
 RATE = 22050  # Piper's, not the recorder's: the clicks follow the audio's own rate
 
@@ -29,7 +29,7 @@ def test_a_click_per_character_but_not_spaces_in_time_with_the_typing():
 
 def test_a_click_is_short_and_falls_away():
     sound = click(RATE, random.Random(1))
-    assert len(sound) == round(RATE * CLICK_SECONDS)
+    assert len(sound) == round(RATE * CLICK_SECONDS / PITCH)
     assert max(abs(level) for level in sound) <= 1
     head = max(abs(level) for level in sound[:20])
     tail = max(abs(level) for level in sound[-20:])
@@ -79,3 +79,14 @@ def test_audio_it_doesnt_know_is_left_alone(width, channels):
         wav_file.writeframes(bytes(width * channels * 100))
     wav = buffer.getvalue()
     assert with_keystrokes(wav, "hi", 0.1, 0.04) is wav
+
+
+def crossings(sound):
+    return sum(1 for before, after in zip(sound, sound[1:]) if (before < 0) != (after < 0)) / len(sound)
+
+
+def test_an_octave_down_crosses_zero_half_as_often():
+    chooser = random.Random(4)
+    plain = sum(crossings(click(RATE, chooser, pitch=1.0)) for _ in range(200)) / 200
+    lower = sum(crossings(click(RATE, chooser, pitch=0.5)) for _ in range(200)) / 200
+    assert lower == pytest.approx(plain / 2, rel=0.2)
