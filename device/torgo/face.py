@@ -13,12 +13,12 @@ which keeps the screen's lower-right corner (covered by the ESP32 board;
 `keep_clear` in settings.yaml) free of anything that moves.
 """
 
-from __future__ import annotations
-
 import enum
 import functools
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 import yaml
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
@@ -47,6 +47,23 @@ RIGHT_EYE = (7.0, 4.0)
 MOUTH_ROW = 10.0
 
 SETTINGS_PATH = Path(__file__).resolve().parent.parent / "settings.yaml"
+
+
+class Box(NamedTuple):
+    """A rectangle in pixels; right and bottom are exclusive."""
+
+    left: float
+    top: float
+    right: float
+    bottom: float
+
+    def overlaps(self, other: "Box") -> bool:
+        return (
+            self.left < other.right
+            and other.left < self.right
+            and self.top < other.bottom
+            and other.top < self.bottom
+        )
 
 
 class State(enum.StrEnum):
@@ -78,9 +95,9 @@ class Block:
             for across in range(round(self.width))
         ]
 
-    def pixel_box(self) -> tuple[float, float, float, float]:
-        """The block's outer edges in pixels: left, top, right, bottom."""
-        return (
+    def pixel_box(self) -> Box:
+        """The block's outer edges in pixels."""
+        return Box(
             self.column * CELL,
             self.row * CELL,
             (self.column + self.width) * CELL,
@@ -103,15 +120,20 @@ class Expression:
 
 @dataclass(frozen=True)
 class FaceSettings:
-    keep_clear: tuple[int, int, int, int] = (160, 200, 240, 280)
+    keep_clear: Box = Box(160, 200, 240, 280)
     glow: bool = True
 
 
 def load_settings(path: Path = SETTINGS_PATH) -> FaceSettings:
-    face = (yaml.safe_load(path.read_text()) or {}).get("face", {})
+    face = (yaml.safe_load(path.read_text()) or {}).get("face") or {}
+    if not isinstance(face, dict):
+        raise ValueError(f"{path}: 'face' must be a mapping")
     defaults = FaceSettings()
+    keep_clear = face.get("keep_clear", defaults.keep_clear)
+    if len(keep_clear) != 4:
+        raise ValueError(f"{path}: keep_clear is [left, top, right, bottom]")
     return FaceSettings(
-        keep_clear=tuple(face.get("keep_clear", defaults.keep_clear)),
+        keep_clear=Box(*keep_clear),
         glow=bool(face.get("glow", defaults.glow)),
     )
 
@@ -157,12 +179,16 @@ def _spiral_eye(column: float, row: float, tick: int) -> tuple[Block, ...]:
     )
 
 
-def _both_eyes(shape, gaze: tuple[int, int] = (0, 0), **extra) -> tuple[Block, ...]:
+EyeShape = Callable[[float, float], tuple[Block, ...]]
+
+
+def _both_eyes(shape: EyeShape, gaze: tuple[int, int] = (0, 0)) -> tuple[Block, ...]:
     look_across, look_down = gaze
-    blocks: tuple[Block, ...] = ()
-    for column, row in (LEFT_EYE, RIGHT_EYE):
-        blocks += shape(column + look_across, row + look_down, **extra)
-    return blocks
+    return tuple(
+        block
+        for column, row in (LEFT_EYE, RIGHT_EYE)
+        for block in shape(column + look_across, row + look_down)
+    )
 
 
 # Mouth shapes; all stay in columns 4-7 so the lower-right corner stays clear.
@@ -227,13 +253,13 @@ def expression(
     cells (-1 to 1 each way: the tilt, or thinking's look up), and
     `blinking` closes the eyes for a frame.
     """
-    gaze = _clamp_gaze(gaze)
-    eyes = _both_eyes(_closed_eye if blinking else _open_eye, gaze)
+    look = _clamp_gaze(gaze)
+    eyes = _both_eyes(_closed_eye if blinking else _open_eye, look)
     match state:
         case State.IDLE:
             return Expression(eyes, _smile())
         case State.LISTENING:
-            wide = eyes if blinking else _both_eyes(_wide_eye, gaze)
+            wide = eyes if blinking else _both_eyes(_wide_eye, look)
             return Expression(wide, _small_o(), eye_color=BLUE)
         case State.THINKING:
             looking_up = _both_eyes(_open_eye, (1, -1))
@@ -246,22 +272,25 @@ def expression(
             )
         case State.LOW_BATTERY:
             return Expression(
-                _both_eyes(_half_eye, gaze), _flat(), eye_color=WARN, mouth_color=WARN
+                _both_eyes(_half_eye, look), _flat(), eye_color=WARN, mouth_color=WARN
             )
         case State.SLEEPING:
             return Expression(
                 _both_eyes(_closed_eye), _flat(2), eye_color=DIM, mouth_color=DIM
             )
         case State.DIZZY:
-            return Expression(_both_eyes(_spiral_eye, tick=tick), _wavy(tick))
+            return Expression(_both_eyes(functools.partial(_spiral_eye, tick=tick)), _wavy(tick))
         case State.SURPRISED:
-            return Expression(_both_eyes(_wide_eye, gaze), _big_o())
+            return Expression(_both_eyes(_wide_eye, look), _big_o())
     raise ValueError(f"no face for {state!r}")
 
 
 @functools.cache
 def _scanlines() -> Image.Image:
-    """A mask that darkens every other pixel row by 15%, like a CRT."""
+    """A mask that darkens every other pixel row by 15%, like a CRT.
+
+    Cached and shared between frames: only ever read, never drawn on.
+    """
     mask = Image.new("RGB", (WIDTH, HEIGHT), "white")
     draw = ImageDraw.Draw(mask)
     for row in range(1, HEIGHT, 2):

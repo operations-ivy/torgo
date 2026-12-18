@@ -7,6 +7,7 @@ all of them side by side. The covered corner (keep_clear) is outlined in
 the sheet so the layout can be checked.
 """
 
+import math
 import sys
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from torgo.face import State  # noqa: E402
 
 SCALE = 2
 LABEL_HEIGHT = 24
+SHEET_COLUMNS = 5
 
 
 def main() -> None:
@@ -32,16 +34,16 @@ def main() -> None:
         image.save(outdir / f"{state.value}.png")
         frames.append((state, image))
 
-    columns = 5
-    rows = -(-len(frames) // columns)
+    rows = math.ceil(len(frames) / SHEET_COLUMNS)
     cell_width = face.WIDTH * SCALE
     cell_height = face.HEIGHT * SCALE + LABEL_HEIGHT
-    sheet = Image.new("RGB", (columns * cell_width, rows * cell_height), "#000000")
+    sheet = Image.new("RGB", (SHEET_COLUMNS * cell_width, rows * cell_height), "#000000")
     draw = ImageDraw.Draw(sheet)
     left, top, right, bottom = (edge * SCALE for edge in settings.keep_clear)
     for place, (state, image) in enumerate(frames):
-        origin_x = (place % columns) * cell_width
-        origin_y = (place // columns) * cell_height
+        row_index, column_index = divmod(place, SHEET_COLUMNS)
+        origin_x = column_index * cell_width
+        origin_y = row_index * cell_height
         sheet.paste(image, (origin_x, origin_y))
         draw.rectangle(
             [origin_x + left, origin_y + top, origin_x + right - 1, origin_y + bottom - 1],
