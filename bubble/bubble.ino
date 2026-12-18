@@ -20,7 +20,7 @@
 #include "terminus_fonts.h"
 #include "touch.h"
 
-constexpr const char *FIRMWARE_VERSION = "0.2.1";
+constexpr const char *FIRMWARE_VERSION = "0.2.2";
 
 // The board's wiring, from Waveshare's examples.
 constexpr int8_t PIN_LCD_DC = 15;
@@ -57,9 +57,10 @@ constexpr uint16_t COLOR_VIOLET = RGB565(0x9B, 0x60, 0xE4);
 // faint ring wasn't fuzzy enough).
 constexpr uint16_t COLOR_HALO_NEAR = RGB565(0x2E, 0x62, 0x74);
 constexpr uint16_t COLOR_HALO_FAR = RGB565(0x14, 0x2C, 0x35);
-// While torgo sleeps, the text goes the face's sleeping grey, unlit (the
-// user, 2026-12-18), as the face does; the backlight dims as well.
-constexpr uint16_t COLOR_ASLEEP = RGB565(0x3A, 0x43, 0x50);
+// While torgo sleeps, the text goes a dark grey, unlit, and the backlight
+// dims as well (the user, 2026-12-18: dim it, then dimmer still; half the
+// face's sleeping grey, #3A4350).
+constexpr uint16_t COLOR_ASLEEP = RGB565(0x1C, 0x21, 0x28);
 constexpr int16_t HALO_REACH = 2;
 
 // Nothing on the screen but the text (the user, 2026-12-18): Terminus 20,
