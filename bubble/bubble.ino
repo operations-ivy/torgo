@@ -17,7 +17,7 @@
 #include "terminus_fonts.h"
 #include "touch.h"
 
-constexpr const char *FIRMWARE_VERSION = "0.1.0";
+constexpr const char *FIRMWARE_VERSION = "0.1.1";
 
 // The board's wiring, from Waveshare's examples.
 constexpr int8_t PIN_LCD_DC = 15;
@@ -54,6 +54,9 @@ constexpr uint16_t COLOR_VIOLET = RGB565(0x9B, 0x60, 0xE4);
 constexpr uint16_t COLOR_PINK = RGB565(0xE0, 0x7A, 0x90);
 constexpr uint16_t COLOR_MINT = RGB565(0x8F, 0xD4, 0xBD);
 constexpr uint16_t COLOR_DIM = RGB565(0x3A, 0x43, 0x50);
+// A faint cyan halo under the text, a pixel wide: the face's phosphor glow,
+// toned down so the two screens meet halfway (the user, 2026-12-18).
+constexpr uint16_t COLOR_HALO = RGB565(0x1C, 0x3B, 0x46);
 
 // The bubble's text: Terminus 16, 8x17 cells. Where everything goes depends
 // on the rotation (geometry.h).
@@ -262,7 +265,9 @@ int16_t cellX(int cellColumn) { return shape.textLeft + cellColumn * CELL_WIDTH;
 int16_t cellY(int cellRow) { return shape.textTop + cellRow * CELL_HEIGHT; }
 
 void clearText() {
-  gfx->fillRect(shape.textLeft, shape.textTop, shape.columns * CELL_WIDTH, shape.rows * CELL_HEIGHT, COLOR_BLACK);
+  // A pixel wider all round than the cells: the halo reaches that far.
+  gfx->fillRect(shape.textLeft - 1, shape.textTop - 1, shape.columns * CELL_WIDTH + 2, shape.rows * CELL_HEIGHT + 2,
+                COLOR_BLACK);
   row = 0;
   column = 0;
   cursorDrawn = false;
@@ -293,8 +298,19 @@ void put(char character) {
     clearText();
   }
   gfx->setFont(&Terminus16);
+  int16_t left = cellX(column);
+  int16_t baseline = cellY(row) + Terminus16Ascent;
+  if (character != ' ') {
+    // The halo first, a pixel out each way, then the character over it.
+    constexpr int8_t AROUND[][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+    gfx->setTextColor(COLOR_HALO);
+    for (const auto &offset : AROUND) {
+      gfx->setCursor(left + offset[0], baseline + offset[1]);
+      gfx->write(static_cast<uint8_t>(character));
+    }
+  }
   gfx->setTextColor(COLOR_TEXT);
-  gfx->setCursor(cellX(column), cellY(row) + Terminus16Ascent);
+  gfx->setCursor(left, baseline);
   gfx->write(static_cast<uint8_t>(character));
   ++column;
 }

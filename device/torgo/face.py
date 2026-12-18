@@ -480,16 +480,22 @@ def _draw_beam(frame: Expression) -> Image.Image:
     return beam
 
 
+# The bloom's width (in big pixels) and strength: tight and soft, so the face
+# meets the bubble's crisp text halfway (the user, 2026-12-18; was 1.1, 1.3).
+BLOOM_RADIUS = 0.7
+BLOOM_STRENGTH = 0.8
+
+
 def _bloom(beam: Image.Image) -> Image.Image:
-    """A halo a pixel or two wide around the lines, blocky like the lines."""
-    halo = beam.filter(ImageFilter.GaussianBlur(1.1))
-    return ImageChops.screen(beam, ImageEnhance.Brightness(halo).enhance(1.3))
+    """A halo about a pixel wide around the lines, blocky like the lines."""
+    halo = beam.filter(ImageFilter.GaussianBlur(BLOOM_RADIUS))
+    return ImageChops.screen(beam, ImageEnhance.Brightness(halo).enhance(BLOOM_STRENGTH))
 
 
 class Screen:
     """Draws frames, each keeping a faded copy of the last: the phosphor's afterglow."""
 
-    AFTERGLOW = 0.25
+    AFTERGLOW = 0.15  # was 0.25: less smear when the face moves
 
     def __init__(self, settings: FaceSettings | None = None) -> None:
         self.settings = settings or FaceSettings()
