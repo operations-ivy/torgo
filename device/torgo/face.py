@@ -15,8 +15,7 @@ the answer goes to the ESP32's speech bubble.
 
 `expression()` turns torgo's state (plus the animation tick, the voice's
 loudness and where it's looking) into strokes, in pixels; `Screen.draw()`
-renders them. Everything stays out of the lower-right corner the ESP32 board
-covers (`keep_clear` in settings.yaml).
+renders them.
 """
 
 import enum
@@ -80,14 +79,6 @@ class Box(NamedTuple):
     right: float
     bottom: float
 
-    def overlaps(self, other: "Box") -> bool:
-        return (
-            self.left < other.right
-            and other.left < self.right
-            and self.top < other.bottom
-            and other.top < self.bottom
-        )
-
 
 class State(enum.StrEnum):
     IDLE = "idle"
@@ -134,7 +125,6 @@ class Expression:
 
 @dataclass(frozen=True)
 class FaceSettings:
-    keep_clear: Box = Box(160, 200, 240, 280)
     glow: bool = True
     afterglow: bool = True
 
@@ -144,11 +134,7 @@ def load_settings(path: Path = SETTINGS_PATH) -> FaceSettings:
     if not isinstance(section, dict):
         raise ValueError(f"{path}: 'face' must be a mapping")
     defaults = FaceSettings()
-    keep_clear = section.get("keep_clear", defaults.keep_clear)
-    if len(keep_clear) != 4:
-        raise ValueError(f"{path}: keep_clear is [left, top, right, bottom]")
     return FaceSettings(
-        keep_clear=Box(*keep_clear),
         glow=bool(section.get("glow", defaults.glow)),
         afterglow=bool(section.get("afterglow", defaults.afterglow)),
     )

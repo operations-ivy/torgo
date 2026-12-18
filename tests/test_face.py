@@ -21,14 +21,6 @@ def expressions_of(state):
 
 
 @pytest.mark.parametrize("state", list(State))
-def test_nothing_is_drawn_where_the_esp32_covers_the_screen(state):
-    keep_clear = face.load_settings().keep_clear
-    for expression in expressions_of(state):
-        for stroke in expression.strokes:
-            assert not stroke.box().overlaps(keep_clear), stroke
-
-
-@pytest.mark.parametrize("state", list(State))
 def test_every_stroke_is_on_the_screen(state):
     for expression in expressions_of(state):
         for stroke in expression.strokes:
@@ -119,12 +111,5 @@ def test_afterglow_leaves_a_fading_trace():
 
 def test_settings_load_from_yaml(tmp_path):
     path = tmp_path / "settings.yaml"
-    path.write_text("face:\n  keep_clear: [1, 2, 3, 4]\n  glow: false\n  afterglow: false\n")
-    assert face.load_settings(path) == face.FaceSettings(face.Box(1, 2, 3, 4), False, False)
-
-
-def test_settings_refuse_a_short_keep_clear(tmp_path):
-    path = tmp_path / "settings.yaml"
-    path.write_text("face:\n  keep_clear: [1, 2, 3]\n")
-    with pytest.raises(ValueError, match="keep_clear"):
-        face.load_settings(path)
+    path.write_text("face:\n  glow: false\n  afterglow: false\n")
+    assert face.load_settings(path) == face.FaceSettings(glow=False, afterglow=False)

@@ -2,8 +2,7 @@
 
     poetry run python tools/preview_faces.py [outdir]
 
-Writes `sheet.png` (every state side by side at twice the screen's size,
-the covered corner outlined) and `faces.gif` (each state animated for two
+Writes `sheet.png` (every state side by side at twice the screen's size) and `faces.gif` (each state animated for two
 seconds at ten frames a second, with the afterglow, as on the device).
 """
 
@@ -51,16 +50,11 @@ def build_sheet(settings: face.FaceSettings) -> Image.Image:
     cell_height = face.HEIGHT * SCALE + LABEL_HEIGHT
     sheet = Image.new("RGB", (SHEET_COLUMNS * cell_width, rows * cell_height), "#000000")
     draw = ImageDraw.Draw(sheet)
-    left, top, right, bottom = (edge * SCALE for edge in settings.keep_clear)
     for place, state in enumerate(states):
         row_index, column_index = divmod(place, SHEET_COLUMNS)
         origin_x = column_index * cell_width
         origin_y = row_index * cell_height
         sheet.paste(_still(state, settings), (origin_x, origin_y))
-        draw.rectangle(
-            [origin_x + left, origin_y + top, origin_x + right - 1, origin_y + bottom - 1],
-            outline="#3a4350",
-        )
         draw.text((origin_x + 8, origin_y + face.HEIGHT * SCALE + 4), state.value, fill=face.TEXT)
     return sheet
 
