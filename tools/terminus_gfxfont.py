@@ -22,7 +22,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-REGULAR = Path("/usr/share/fonts/truetype/terminus/TerminusTTF-4.46.0.ttf")
+TERMINUS_TTF = Path("/usr/share/fonts/truetype/terminus/TerminusTTF-4.46.0.ttf")
 OUT = Path(__file__).resolve().parent.parent / "bubble" / "terminus_fonts.h"
 
 FIRST = 0x20
@@ -37,7 +37,7 @@ class FontSpec:
 
 
 FONTS = (
-    FontSpec("Terminus20", REGULAR, 20),
+    FontSpec("Terminus20", TERMINUS_TTF, 20),
 )
 
 
