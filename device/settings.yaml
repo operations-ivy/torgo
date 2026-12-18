@@ -7,3 +7,12 @@ face:
   glow: true
   # Each frame keeps a faded copy of the last, as phosphor does.
   afterglow: true
+daemon:
+  # PiSugar's Whisplay Python runtime, from the driver's clone.
+  whisplay_runtime: ~/Whisplay/runtime
+  # Idle this long and the face goes to sleep (dim, two frames a second);
+  # the button wakes it.
+  sleep_after_minutes: 10
+  # Backlight, 0-100, awake and asleep.
+  backlight: 80
+  asleep_backlight: 10
