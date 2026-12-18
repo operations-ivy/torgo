@@ -1,0 +1,15 @@
+# Prometheus scrapes /metrics (brick-observe: requests by route and code).
+# Counts only: no questions, answers or context.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: torgo-gateway
+  namespace: torgo
+spec:
+  selector:
+    matchLabels:
+      app: torgo-gateway
+  podMetricsEndpoints:
+  - port: http
+    path: /metrics
+    interval: 30s

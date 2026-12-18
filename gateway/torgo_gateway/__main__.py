@@ -14,11 +14,13 @@ import os
 from pathlib import Path
 
 import brick_observe
+import brick_observe.flask
 
 brick_observe.init("torgo-gateway")
 
 from .answering import Brain  # noqa: E402
 from .context import ContextStore  # noqa: E402
+from .models import ensure_voice  # noqa: E402
 from .hearing import Ears  # noqa: E402
 from .speaking import Voice  # noqa: E402
 from .web import create_app  # noqa: E402
@@ -27,14 +29,18 @@ log = brick_observe.get_logger(__name__)
 
 
 def main() -> None:
-    model_dir = os.environ.get("MODEL_DIR", "/models")
-    ears = Ears(f"{model_dir}/whisper", os.environ.get("WHISPER_MODEL", "small.en"))
-    voice = Voice(f"{model_dir}/voices", os.environ.get("VOICE", "en_US-danny-low"))
+    model_dir = Path(os.environ.get("MODEL_DIR", "/models"))
+    voice_name = os.environ.get("VOICE", "en_US-danny-low")
+    ensure_voice(model_dir / "voices", voice_name)
+    ears = Ears(str(model_dir / "whisper"), os.environ.get("WHISPER_MODEL", "small.en"))
+    voice = Voice(str(model_dir / "voices"), voice_name)
     context = ContextStore(Path(os.environ.get("DATA_DIR", "/data")) / "context.md")
     brain = Brain(model=os.environ.get("CLAUDE_MODEL", "haiku"), context=context.file)
     port = int(os.environ.get("PORT", "8080"))
     log.info("listening on port %d", port)
-    create_app(ears, brain, voice, context).run(host="0.0.0.0", port=port, threaded=True)
+    app = create_app(ears, brain, voice, context)
+    brick_observe.flask.instrument(app)
+    app.run(host="0.0.0.0", port=port, threaded=True)
 
 
 if __name__ == "__main__":

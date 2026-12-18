@@ -79,7 +79,7 @@ def client(store):
 
 
 def test_health(store):
-    assert client(store).get("/healthz").get_data(as_text=True) == "ok"
+    assert client(store).get("/health").get_data(as_text=True) == "ok"
 
 
 def test_the_page_is_served(store):

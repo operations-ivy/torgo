@@ -88,8 +88,8 @@ def create_app(ears: Ears, brain: Brain, voice: Voice, context: ContextStore) ->
             return jsonify({"error": str(error)}), 413
         return jsonify(_described(saved))
 
-    @app.get("/healthz")
-    def healthz() -> str:
+    @app.get("/health")
+    def health() -> str:
         return "ok"
 
     @app.post("/ask")
