@@ -17,7 +17,7 @@
 #include "terminus_fonts.h"
 #include "touch.h"
 
-constexpr const char *FIRMWARE_VERSION = "0.1.1";
+constexpr const char *FIRMWARE_VERSION = "0.1.2";
 
 // The board's wiring, from Waveshare's examples.
 constexpr int8_t PIN_LCD_DC = 15;
@@ -54,9 +54,12 @@ constexpr uint16_t COLOR_VIOLET = RGB565(0x9B, 0x60, 0xE4);
 constexpr uint16_t COLOR_PINK = RGB565(0xE0, 0x7A, 0x90);
 constexpr uint16_t COLOR_MINT = RGB565(0x8F, 0xD4, 0xBD);
 constexpr uint16_t COLOR_DIM = RGB565(0x3A, 0x43, 0x50);
-// A faint cyan halo under the text, a pixel wide: the face's phosphor glow,
-// toned down so the two screens meet halfway (the user, 2026-12-18).
-constexpr uint16_t COLOR_HALO = RGB565(0x1C, 0x3B, 0x46);
+// A cyan glow under the text, falling away over two pixels like the face's
+// bloom, so the two screens meet halfway (the user, 2026-12-18: 0.1.1's one
+// faint ring wasn't fuzzy enough).
+constexpr uint16_t COLOR_HALO_NEAR = RGB565(0x2E, 0x62, 0x74);
+constexpr uint16_t COLOR_HALO_FAR = RGB565(0x14, 0x2C, 0x35);
+constexpr int16_t HALO_REACH = 2;
 
 // The bubble's text: Terminus 16, 8x17 cells. Where everything goes depends
 // on the rotation (geometry.h).
@@ -82,6 +85,7 @@ Typing typing;
 int row = 0;
 int column = 0;
 bool cursorDrawn = false;
+char previous = 0;  // the last character on this line, redrawn over the next one's glow
 String state = "idle";
 bool linked = false;
 uint32_t lastHeard = 0;
@@ -265,9 +269,10 @@ int16_t cellX(int cellColumn) { return shape.textLeft + cellColumn * CELL_WIDTH;
 int16_t cellY(int cellRow) { return shape.textTop + cellRow * CELL_HEIGHT; }
 
 void clearText() {
-  // A pixel wider all round than the cells: the halo reaches that far.
-  gfx->fillRect(shape.textLeft - 1, shape.textTop - 1, shape.columns * CELL_WIDTH + 2, shape.rows * CELL_HEIGHT + 2,
-                COLOR_BLACK);
+  // Wider all round than the cells: the glow reaches that far.
+  gfx->fillRect(shape.textLeft - HALO_REACH, shape.textTop - HALO_REACH, shape.columns * CELL_WIDTH + 2 * HALO_REACH,
+                shape.rows * CELL_HEIGHT + 2 * HALO_REACH, COLOR_BLACK);
+  previous = 0;
   row = 0;
   column = 0;
   cursorDrawn = false;
@@ -275,14 +280,16 @@ void clearText() {
 
 void eraseCursor() {
   if (cursorDrawn && row < shape.rows && column < shape.columns) {
-    gfx->fillRect(cellX(column), cellY(row) + 1, CELL_WIDTH, CELL_HEIGHT - 2, COLOR_BLACK);
+    gfx->fillRect(cellX(column) + 1, cellY(row) + 2, CELL_WIDTH - 2, CELL_HEIGHT - 3, COLOR_BLACK);
   }
   cursorDrawn = false;
 }
 
 void drawCursor(uint16_t color) {
   if (row < shape.rows && column < shape.columns) {
-    gfx->fillRect(cellX(column), cellY(row) + 1, CELL_WIDTH, CELL_HEIGHT - 2, color);
+    // A pixel in from the left and two from the top: the glow spilling into
+    // this cell from the character before, and the line above, stays.
+    gfx->fillRect(cellX(column) + 1, cellY(row) + 2, CELL_WIDTH - 2, CELL_HEIGHT - 3, color);
     cursorDrawn = true;
   }
 }
@@ -292,6 +299,7 @@ void put(char character) {
   if (character == '\n') {
     ++row;
     column = 0;
+    previous = 0;
     return;
   }
   if (row >= shape.rows) {  // the page is full: a new one
@@ -301,17 +309,29 @@ void put(char character) {
   int16_t left = cellX(column);
   int16_t baseline = cellY(row) + Terminus16Ascent;
   if (character != ' ') {
-    // The halo first, a pixel out each way, then the character over it.
-    constexpr int8_t AROUND[][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
-    gfx->setTextColor(COLOR_HALO);
-    for (const auto &offset : AROUND) {
+    // The glow first, the far ring then the near one, then the character.
+    constexpr int8_t FAR[][2] = {{-2, 0}, {2, 0}, {0, -2}, {0, 2}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
+    constexpr int8_t NEAR[][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+    gfx->setTextColor(COLOR_HALO_FAR);
+    for (const auto &offset : FAR) {
+      gfx->setCursor(left + offset[0], baseline + offset[1]);
+      gfx->write(static_cast<uint8_t>(character));
+    }
+    gfx->setTextColor(COLOR_HALO_NEAR);
+    for (const auto &offset : NEAR) {
       gfx->setCursor(left + offset[0], baseline + offset[1]);
       gfx->write(static_cast<uint8_t>(character));
     }
   }
   gfx->setTextColor(COLOR_TEXT);
+  if (previous != 0 && previous != ' ' && column > 0) {
+    // This glow reaches into the last character's cell: put it back on top.
+    gfx->setCursor(cellX(column - 1), baseline);
+    gfx->write(static_cast<uint8_t>(previous));
+  }
   gfx->setCursor(left, baseline);
   gfx->write(static_cast<uint8_t>(character));
+  previous = character;
   ++column;
 }
 
