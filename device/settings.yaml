@@ -1,7 +1,9 @@
 face:
   # The part of the face's screen the ESP32 board covers, in pixels:
   # [left, top, right, bottom] on the 240x280 screen. A guess until the
-  # assembled photo; nothing animated or detailed is drawn inside it.
+  # assembled photo; nothing is drawn inside it.
   keep_clear: [160, 200, 240, 280]
-  # A soft halo around the face's blocks, like a CRT's phosphor.
+  # A soft bloom around the lines, like a CRT's phosphor.
   glow: true
+  # Each frame keeps a faded copy of the last, as phosphor does.
+  afterglow: true

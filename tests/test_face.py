@@ -5,8 +5,8 @@ import pytest
 from torgo import face
 from torgo.face import State
 
-TICKS = range(8)
-GAZES = list(itertools.product((-1, 0, 1), repeat=2))
+TICKS = range(70)  # past GLINT_EVERY, so the idle glint is covered
+GAZES = list(itertools.product((-1.0, 0.0, 1.0), repeat=2))
 LEVELS = (0.0, 0.5, 1.0)
 
 
@@ -23,17 +23,17 @@ def expressions_of(state):
 def test_nothing_is_drawn_where_the_esp32_covers_the_screen(state):
     keep_clear = face.load_settings().keep_clear
     for expression in expressions_of(state):
-        for block in expression.blocks():
-            assert not block.pixel_box().overlaps(keep_clear), block
+        for stroke in expression.strokes:
+            assert not stroke.box().overlaps(keep_clear), stroke
 
 
 @pytest.mark.parametrize("state", list(State))
-def test_every_block_is_on_the_screen(state):
+def test_every_stroke_is_on_the_screen(state):
     for expression in expressions_of(state):
-        for block in expression.blocks():
-            left, top, right, bottom = block.pixel_box()
-            assert 0 <= left and right <= face.WIDTH, block
-            assert 0 <= top and bottom <= face.HEIGHT, block
+        for stroke in expression.strokes:
+            left, top, right, bottom = stroke.box()
+            assert 0 <= left and right <= face.WIDTH, stroke
+            assert 0 <= top and bottom <= face.HEIGHT, stroke
 
 
 @pytest.mark.parametrize("state", list(State))
@@ -51,27 +51,48 @@ def test_the_states_look_different():
     assert len(set(looks.values())) == len(State)
 
 
-def test_speaking_opens_the_mouth_with_the_voice():
-    quiet = face.expression(State.SPEAKING, level=0.0).mouth[0]
-    loud = face.expression(State.SPEAKING, level=1.0).mouth[0]
-    assert quiet.height < loud.height
+def height_of(stroke):
+    _, top, _, bottom = stroke.box()
+    return bottom - top
 
 
-def test_tilt_moves_the_eyes_but_never_more_than_a_cell():
-    ahead = face.expression(State.IDLE).eyes[0]
-    tilted = face.expression(State.IDLE, gaze=(5, -5)).eyes[0]
-    assert (tilted.column - ahead.column, tilted.row - ahead.row) == (1, -1)
+def test_speaking_the_waveform_grows_with_the_voice():
+    quiet = face.expression(State.SPEAKING, tick=2, level=0.0).strokes[-1]
+    loud = face.expression(State.SPEAKING, tick=2, level=1.0).strokes[-1]
+    assert height_of(quiet) < height_of(loud)
 
 
-def test_the_spiral_spins():
-    frames = {face.expression(State.DIZZY, tick).eyes for tick in TICKS}
-    assert len(frames) == len(TICKS)
+def test_the_idle_glint_comes_and_goes():
+    counts = {len(face.expression(State.IDLE, tick).strokes) for tick in TICKS}
+    assert len(counts) == 2
+
+
+def test_the_spirals_turn():
+    frames = {face.expression(State.DIZZY, tick).strokes for tick in range(10)}
+    assert len(frames) == 10
+
+
+def test_the_lenses_stay_darker_than_the_background():
+    image = face.render(face.expression(State.IDLE))
+    lens_centre = tuple(round(value) for value in face.LEFT_EYE)
+    background = image.getpixel((5, face.HEIGHT // 2))
+    assert sum(image.getpixel(lens_centre)) < sum(background) + 30
+
+
+def test_afterglow_leaves_a_fading_trace():
+    lit = face.expression(State.IDLE)
+    blank = face.Expression()
+    with_glow = face.Screen(face.FaceSettings(afterglow=True))
+    without = face.Screen(face.FaceSettings(afterglow=False))
+    for screen in (with_glow, without):
+        screen.draw(lit)
+    assert with_glow.draw(blank).tobytes() != without.draw(blank).tobytes()
 
 
 def test_settings_load_from_yaml(tmp_path):
     path = tmp_path / "settings.yaml"
-    path.write_text("face:\n  keep_clear: [1, 2, 3, 4]\n  glow: false\n")
-    assert face.load_settings(path) == face.FaceSettings(face.Box(1, 2, 3, 4), False)
+    path.write_text("face:\n  keep_clear: [1, 2, 3, 4]\n  glow: false\n  afterglow: false\n")
+    assert face.load_settings(path) == face.FaceSettings(face.Box(1, 2, 3, 4), False, False)
 
 
 def test_settings_refuse_a_short_keep_clear(tmp_path):
