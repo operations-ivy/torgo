@@ -2,8 +2,9 @@
 
     poetry run python tools/preview_faces.py [outdir]
 
-Writes `sheet.png` (every state side by side at twice the screen's size) and `faces.gif` (each state animated for two
-seconds at ten frames a second, with the afterglow, as on the device).
+Writes `sheet.png` (every state side by side at twice the screen's size)
+and `faces.gif` (each state animated for two seconds at ten frames a
+second, with the afterglow, as on the device).
 """
 
 import math

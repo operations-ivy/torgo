@@ -51,8 +51,7 @@ ERROR = "#c25f73"
 # The beam switched off: a line drawn in it cuts a gap in a lit shape.
 UNLIT = "black"
 
-# The face's layout, in pixels: a ( ) frame across nearly the whole width,
-# kept above the corner the ESP32 covers.
+# The face's layout, in pixels: a ( ) frame across nearly the whole width.
 FACE_CENTRE = (120.0, 112.0)
 BRACKET_RADII = (106.0, 118.0)
 BRACKET_SWEEP = 34.0  # degrees each way from the middle
@@ -436,7 +435,6 @@ def _vignette() -> Image.Image:
     gradient = Image.radial_gradient("L").resize((WIDTH, HEIGHT))
     shade = gradient.point(lambda value: round(255 - max(0, value - 150) * 0.7))
     return Image.merge("RGB", (shade, shade, shade))
-
 
 
 def _on_grid(points: Iterable[Point]) -> list[Point]:
