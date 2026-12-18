@@ -28,6 +28,7 @@ from PIL import Image
 
 from torgo import face
 from torgo.bubble import Bubble as SpeechBubble
+from torgo.keystrokes import Keystrokes
 from torgo.conversation import (
     ENVELOPE_STEP,
     Conversation,
@@ -84,6 +85,7 @@ class DaemonSettings:
     gateway_url: str = "https://torgo.brick.nozdormu.cloud"
     audio_device: str = "plughw:CARD=whisplaysound"
     bubble_rotation: int = 1
+    keystroke_volume: int = 4
 
 
 def load_settings(path: Path = face.SETTINGS_PATH) -> DaemonSettings:
@@ -103,6 +105,7 @@ def load_settings(path: Path = face.SETTINGS_PATH) -> DaemonSettings:
             gateway_url=str(section.get("gateway_url", defaults.gateway_url)),
             audio_device=str(section.get("audio_device", defaults.audio_device)),
             bubble_rotation=int(section.get("bubble_rotation", defaults.bubble_rotation)) % 4,
+            keystroke_volume=max(0, min(100, int(section.get("keystroke_volume", defaults.keystroke_volume)))),
         )
     except (TypeError, ValueError) as error:
         raise ValueError(f"{path}: a 'daemon' setting has the wrong type: {error}") from error
@@ -217,10 +220,11 @@ def main() -> None:
         awake_backlight=settings.backlight,
         asleep_backlight=settings.asleep_backlight,
     )
-    talk = Conversation(
-        Recorder(settings.audio_device), Gateway(settings.gateway_url), Player(settings.audio_device)
-    )
     bubble = SpeechBubble(rotation=settings.bubble_rotation)
+    keystrokes = Keystrokes(settings.keystroke_volume / 100, typing=lambda: bubble.connected(time.monotonic()))
+    talk = Conversation(
+        Recorder(settings.audio_device), Gateway(settings.gateway_url), Player(settings.audio_device), keystrokes
+    )
     bubble.start()
     log.info("torgo's face is up, asking %s", settings.gateway_url)
     try:

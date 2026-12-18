@@ -131,6 +131,7 @@ def test_settings_load_from_yaml(tmp_path):
     assert settings.sleep_after_minutes == 2.0
     assert settings.backlight == 80
     assert settings.bubble_rotation == 1
+    assert settings.keystroke_volume == 4
 
 
 def test_the_bubbles_rotation_is_a_quarter_turn_count(tmp_path):

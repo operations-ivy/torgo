@@ -20,3 +20,6 @@ daemon:
   # panel upright (0-3; Arduino_GFX's rotation). It sits on its side: 1. If
   # its text is upside down, try 3.
   bubble_rotation: 1
+  # Soft keystroke clicks as the bubble types each sentence, mixed under the
+  # voice: a click's peak, as a percent of full scale. 0 turns them off.
+  keystroke_volume: 4
