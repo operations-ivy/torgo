@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>torgo · context</title>
+<style>
+  @font-face {
+    font-family: "Terminus";
+    src: url("static/fonts/terminus.woff2") format("woff2");
+  }
+  :root {
+    --background: #111318;
+    --surface: #161b24;
+    --raised: #1a202b;
+    --text: #93b3d7;
+    --dim: #5a6a80;
+    --border: #3a4350;
+    --blue: #3e9fe1;
+    --violet: #9b60e4;
+    --ok: #6fb3a0;
+    --warn: #cfd2a8;
+    --error: #c25f73;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--background);
+    color: var(--text);
+    font: 16px/1.4 "Terminus", monospace;
+    display: flex;
+    justify-content: center;
+  }
+  main {
+    width: min(860px, 100%);
+    padding: 24px 20px 32px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  header { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 24px; font-weight: normal; color: var(--blue); }
+  h1 .face { color: var(--violet); }
+  header p { margin: 0; color: var(--dim); }
+  textarea {
+    width: 100%;
+    min-height: 56vh;
+    resize: vertical;
+    padding: 14px;
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font: inherit;
+    caret-color: var(--blue);
+  }
+  textarea:focus { outline: none; border-color: var(--blue); }
+  textarea::placeholder { color: var(--dim); }
+  textarea.dropping { border-color: var(--violet); border-style: dashed; }
+  .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  button, label.button {
+    padding: 8px 16px;
+    background: var(--raised);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font: inherit;
+    cursor: pointer;
+  }
+  button:hover, label.button:hover { border-color: var(--blue); color: var(--blue); }
+  button.primary { border-color: var(--blue); color: var(--blue); }
+  button.primary:hover { background: var(--blue); color: var(--background); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  input[type="file"] { display: none; }
+  .spacer { flex: 1; }
+  #size { color: var(--dim); }
+  #size.over { color: var(--error); }
+  #status { min-height: 1.4em; color: var(--dim); }
+  #status.ok { color: var(--ok); }
+  #status.warn { color: var(--warn); }
+  #status.error { color: var(--error); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1><span class="face">(◕‿‿◕)</span> torgo's context</h1>
+    <p>fed to Claude with every question; saved, it counts from the next one</p>
+  </header>
+
+  <textarea id="text" spellcheck="true"
+    placeholder="You're a master at dominoes and have studied the nuances of the game as it's played in Panama…&#10;&#10;Type here, load a file, or drop one on this box."></textarea>
+
+  <div class="bar">
+    <label class="button" for="file">Load a file…</label>
+    <input id="file" type="file" accept=".txt,.md,.markdown,text/plain,text/markdown">
+    <button id="clear" type="button">Clear</button>
+    <span class="spacer"></span>
+    <span id="size"></span>
+    <button id="save" class="primary" type="button">Save</button>
+  </div>
+  <div id="status"></div>
+</main>
+
+<script>
+  const box = document.getElementById("text");
+  const size = document.getElementById("size");
+  const status = document.getElementById("status");
+  const saveButton = document.getElementById("save");
+  let largest = 256 * 1024;
+  let saved = "";
+
+  function bytesOf(text) { return new TextEncoder().encode(text).length; }
+
+  function kilobytes(bytes) {
+    return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
+  }
+
+  function say(message, kind = "") {
+    status.textContent = message;
+    status.className = kind;
+  }
+
+  function when(iso) {
+    return iso ? new Date(iso).toLocaleString() : "";
+  }
+
+  function refresh() {
+    const bytes = bytesOf(box.value.trim());
+    const over = bytes > largest;
+    size.textContent = `${kilobytes(bytes)} of ${kilobytes(largest)}`;
+    size.className = over ? "over" : "";
+    const changed = box.value.trim() !== saved;
+    saveButton.disabled = over || !changed;
+    if (changed && !over) say("not saved yet", "warn");
+  }
+
+  function show(context) {
+    largest = context.largest;
+    saved = context.text;
+    box.value = context.text;
+    refresh();
+    say(context.text ? `in use since ${when(context.updated)}` : "no context: torgo is just torgo", context.text ? "ok" : "");
+  }
+
+  async function load() {
+    try {
+      const response = await fetch("context");
+      show(await response.json());
+    } catch (error) {
+      say(`couldn't reach the gateway: ${error.message}`, "error");
+    }
+  }
+
+  async function save(text) {
+    saveButton.disabled = true;
+    say("saving…");
+    try {
+      const response = await fetch("context", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      const answer = await response.json();
+      if (!response.ok) throw new Error(answer.error || response.statusText);
+      show(answer);
+    } catch (error) {
+      say(`not saved: ${error.message}`, "error");
+      refresh();
+    }
+  }
+
+  async function readFile(file) {
+    if (!file) return;
+    box.value = await file.text();
+    refresh();
+    say(`loaded ${file.name}: check it, then save`, "warn");
+  }
+
+  box.addEventListener("input", refresh);
+  saveButton.addEventListener("click", () => save(box.value));
+  document.getElementById("clear").addEventListener("click", () => {
+    if (!box.value || confirm("Clear the context? torgo goes back to being just torgo.")) save("");
+  });
+  document.getElementById("file").addEventListener("change", (event) => {
+    readFile(event.target.files[0]);
+    event.target.value = "";
+  });
+  box.addEventListener("dragover", (event) => { event.preventDefault(); box.classList.add("dropping"); });
+  box.addEventListener("dragleave", () => box.classList.remove("dropping"));
+  box.addEventListener("drop", (event) => {
+    event.preventDefault();
+    box.classList.remove("dropping");
+    readFile(event.dataTransfer.files[0]);
+  });
+  document.addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === "s") {
+      event.preventDefault();
+      if (!saveButton.disabled) save(box.value);
+    }
+  });
+  window.addEventListener("beforeunload", (event) => {
+    if (box.value.trim() !== saved) event.preventDefault();
+  });
+
+  load();
+</script>
+</body>
+</html>

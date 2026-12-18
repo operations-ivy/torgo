@@ -1,0 +1,91 @@
+# torgo's gateway: torgo posts what it heard, and gets Claude's answer back
+# spoken, sentence by sentence (Whisper, `claude -p` with Haiku and no tools,
+# Piper). Also the context page at torgo.brick.nozdormu.cloud.
+# On bricktop (amd64, the CPU for Whisper); one pod, the volume is
+# ReadWriteOnce, so Recreate.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: torgo-gateway
+  namespace: torgo
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: torgo-gateway
+  template:
+    metadata:
+      labels:
+        app: torgo-gateway
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: bricktop
+      tolerations:
+      - {key: chuck.io/amd64, operator: Equal, value: "true", effect: NoSchedule}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: gateway
+        image: whitepatrick/torgo-gateway
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 8080
+        env:
+        - name: CLAUDE_CODE_OAUTH_TOKEN
+          valueFrom:
+            secretKeyRef: {name: torgo-gateway, key: claude-oauth-token}
+        - name: MODEL_DIR
+          value: /srv/models
+        - name: DATA_DIR
+          value: /srv/context
+        - name: WHISPER_MODEL
+          value: small.en
+        - name: VOICE
+          value: en_US-danny-low
+        - name: CLAUDE_MODEL
+          value: haiku
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: "http://otel-collector-opentelemetry-collector.monitoring.svc.cluster.local:4317"
+        - name: LOG_FORMAT
+          value: json
+        # The first start fetches the models: up to ten minutes.
+        startupProbe:
+          httpGet: {path: /health, port: http}
+          periodSeconds: 10
+          failureThreshold: 60
+        readinessProbe:
+          httpGet: {path: /health, port: http}
+        livenessProbe:
+          httpGet: {path: /health, port: http}
+          periodSeconds: 30
+        resources:
+          requests: {cpu: 500m, memory: 1Gi}
+          limits: {memory: 3Gi}
+        volumeMounts:
+        - name: data
+          mountPath: /srv
+        - name: tmp
+          mountPath: /tmp
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: torgo-gateway-data
+      # HOME for the claude CLI, and Whisper's scratch.
+      - name: tmp
+        emptyDir:
+          sizeLimit: 512Mi

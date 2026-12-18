@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Argo CD renders this directory with Kustomize (it auto-detects this file).
+# The Deployment references the bare image `whitepatrick/torgo-gateway`; the
+# tag is stamped from the single `images:` entry below, so a release bumps
+# one line here (plus the version in gateway/pyproject.toml and
+# gateway/torgo_gateway/__init__.py). Argo's sync prunes: every manifest is
+# listed here. The Claude token is a SealedSecret in brick-k8s-secrets
+# (torgo/), not here.
+
+resources:
+  - namespace.yaml
+  - pvc.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+  - networkpolicy.yaml
+  - podmonitor.yaml
+
+images:
+  - name: whitepatrick/torgo-gateway
+    newTag: 0.1.0

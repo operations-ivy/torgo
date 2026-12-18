@@ -1,0 +1,16 @@
+# The gateway's disk on bricktop: Whisper's model and Piper's voice (fetched
+# on the first start, about 0.5 GB), and the context set on the web page
+# (context/context.md). Argo CD never prunes or deletes it.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: torgo-gateway-data
+  namespace: torgo
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 2Gi
