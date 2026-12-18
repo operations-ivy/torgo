@@ -14,6 +14,7 @@ Raspberry Pi OS's own Python.
 import array
 import base64
 import io
+import itertools
 import json
 import logging
 import math
@@ -83,7 +84,7 @@ def envelope(wav: bytes, step: float = ENVELOPE_STEP) -> tuple[float, ...]:
         samples = array.array("h", wav_file.readframes(wav_file.getnframes()))
     loudness = [
         math.sqrt(sum(sample * sample for sample in chunk) / len(chunk))
-        for chunk in (samples[start : start + per_step] for start in range(0, len(samples), per_step))
+        for chunk in itertools.batched(samples, per_step)
     ]
     loudest = max(loudness, default=0.0)
     if not loudest:
@@ -120,7 +121,8 @@ class Recorder:
         self._process.wait()
         if self._reader:
             self._reader.join()
-        self._process = self._reader = None
+        self._process = None
+        self._reader = None
         return as_wav(self._pcm)
 
     def _read(self, process: subprocess.Popen[bytes]) -> None:
@@ -140,13 +142,16 @@ class Player:
         with self._lock:
             if cancelled.is_set():
                 return
-            self._process = subprocess.Popen(["aplay", "-q", "-D", self._device, "-"], stdin=subprocess.PIPE)
+            process = self._process = subprocess.Popen(
+                ["aplay", "-q", "-D", self._device, "-"], stdin=subprocess.PIPE
+            )
         try:
-            self._process.communicate(wav)
+            process.communicate(wav)
         except BrokenPipeError:
             pass  # stopped while it was still being fed
-        with self._lock:
-            self._process = None
+        finally:
+            with self._lock:
+                self._process = None
 
     def stop(self) -> None:
         with self._lock:
@@ -184,6 +189,8 @@ class Asker(Protocol):
 
 
 class Conversation:
+    """One question at a time: the button's press and release in, the face's news out on `events`."""
+
     def __init__(self, recorder: Microphone, gateway: Asker, player: Speaker) -> None:
         self._recorder = recorder
         self._gateway = gateway
@@ -205,7 +212,9 @@ class Conversation:
     def release(self, held_for: float) -> None:
         """The button is up after `held_for` seconds: send what was said."""
         recording = self._recorder.stop()
-        cancelled = self._cancelled = threading.Event()
+        cancelled = threading.Event()
+        with self._lock:
+            self._cancelled = cancelled
         if held_for < SHORTEST_PRESS:
             self._send(Finished(), cancelled)
             return
@@ -234,7 +243,8 @@ class Conversation:
                 elif message.get("done"):
                     break
         except (OSError, ValueError, KeyError, GatewayError) as error:
-            # OSError covers the network (URLError, timeouts) and aplay.
+            # OSError: the network (URLError, timeouts) and aplay. ValueError: a line
+            # that isn't JSON or audio that isn't base64. KeyError: a line missing a field.
             log.warning("no answer: %s", error)
             self._send(Failed(str(error)), cancelled)
             return

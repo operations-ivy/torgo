@@ -75,7 +75,9 @@ class Mood:
         self._last_activity = now
         if self.state is not State.SPEAKING:
             self._enter(State.SPEAKING, now)
-        self._envelope, self._envelope_step, self._sentence_started = envelope, step, now
+        self._envelope = envelope
+        self._envelope_step = step
+        self._sentence_started = now
 
     def finished(self, now: float) -> None:
         if self.state in ANSWERING:

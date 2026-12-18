@@ -66,14 +66,18 @@ def test_a_failure_shows_then_goes_back_to_idle():
     assert mood.state is State.IDLE
 
 
-@pytest.mark.parametrize("news", ["speaking", "finished", "failed"])
+@pytest.mark.parametrize(
+    "news",
+    [
+        pytest.param(lambda mood: mood.speaking((1.0,), 0.1, 1.5), id="speaking"),
+        pytest.param(lambda mood: mood.finished(1.5), id="finished"),
+        pytest.param(lambda mood: mood.failed(1.5), id="failed"),
+    ],
+)
 def test_news_of_an_old_answer_doesnt_interrupt_a_new_question(news):
     mood = started()
     mood.button_down(1.0)
-    if news == "speaking":
-        mood.speaking((1.0,), 0.1, 1.5)
-    else:
-        getattr(mood, news)(1.5)
+    news(mood)
     assert mood.state is State.LISTENING
 
 

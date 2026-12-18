@@ -100,6 +100,34 @@ def _drain[Item](events: queue.SimpleQueue[Item]) -> Iterator[Item]:
             return
 
 
+def _hear_the_answer(talk: Talk | None, mood: Mood, now: float) -> None:
+    """Pass the answer's news to the mood."""
+    if talk is None:
+        return
+    for event in _drain(talk.events):
+        match event:
+            case Speaking(envelope=envelope):
+                mood.speaking(envelope, ENVELOPE_STEP, now)
+            case Finished():
+                mood.finished(now)
+            case Failed():
+                mood.failed(now)
+
+
+def _press(pressed: bool, pressed_at: float | None, talk: Talk | None, mood: Mood, now: float) -> float | None:
+    """One button event; when the button went down, or None once it's up."""
+    if pressed:
+        mood.button_down(now)
+        if talk is not None:
+            talk.press()
+        return now
+    if pressed_at is not None:  # a release with no press seen (at start-up) is ignored
+        mood.button_up(now)
+        if talk is not None:
+            talk.release(now - pressed_at)
+    return None
+
+
 def run(
     display: Display,
     mood: Mood,
@@ -113,31 +141,14 @@ def run(
     """Draw frames until `stopping()` says so."""
     mood.start(clock())
     tick = 0
-    shown = None
-    pressed_at = None
+    shown: State | None = None
+    pressed_at: float | None = None
     while not stopping():
         started = clock()
         # The answer's news first: a press in the same frame then wins.
-        if talk:
-            for event in _drain(talk.events):
-                match event:
-                    case Speaking(envelope=envelope):
-                        mood.speaking(envelope, ENVELOPE_STEP, started)
-                    case Finished():
-                        mood.finished(started)
-                    case Failed():
-                        mood.failed(started)
+        _hear_the_answer(talk, mood, started)
         for pressed in _drain(display.button_events):
-            if pressed:
-                mood.button_down(started)
-                pressed_at = started
-                if talk:
-                    talk.press()
-            elif pressed_at is not None:
-                mood.button_up(started)
-                if talk:
-                    talk.release(started - pressed_at)
-                pressed_at = None
+            pressed_at = _press(pressed, pressed_at, talk, mood, started)
         mood.update(started)
         if mood.state is not shown:
             log.info("face: %s", mood.state.value)

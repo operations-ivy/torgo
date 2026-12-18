@@ -104,8 +104,11 @@ def test_a_slip_of_the_button_sends_nothing():
 
 @pytest.mark.parametrize(
     "lines",
-    [[{"heard": "x"}, {"error": "claude exited 1"}], [OSError("network is unreachable")], [{"say": "no audio"}]],
-    ids=["the gateway's error", "no network", "a bad line"],
+    [
+        pytest.param([{"heard": "hello"}, {"error": "claude exited 1"}], id="the gateway's error"),
+        pytest.param([OSError("network is unreachable")], id="no network"),
+        pytest.param([{"say": "no audio"}], id="a bad line"),
+    ],
 )
 def test_a_failure_is_reported(lines):
     talk, _, _ = talk_with(lines)
@@ -146,17 +149,10 @@ def test_silence_has_a_flat_envelope():
 def test_the_gateway_client_reads_lines(monkeypatch):
     sent = {}
 
-    class Response(io.BytesIO):
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            self.close()
-
     def fake_urlopen(request, timeout):
         sent["url"], sent["body"], sent["timeout"] = request.full_url, request.data, timeout
         body = b"".join(json.dumps(line).encode() + b"\n" for line in [{"heard": "hi"}, {"done": True}])
-        return Response(body + b"\n")
+        return io.BytesIO(body + b"\n")  # the blank last line is skipped
 
     monkeypatch.setattr(conversation.urllib.request, "urlopen", fake_urlopen)
     lines = list(Gateway("https://gateway.example/", timeout=7).ask(b"RIFF"))

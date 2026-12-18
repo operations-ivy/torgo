@@ -42,7 +42,7 @@ class FakeClock:
         self.now += seconds
 
 
-def run_for(display, mood, frames, before_frame=None):
+def run_for(display, mood, frames, before_frame=None, talk=None):
     clock = FakeClock()
     count = 0
 
@@ -53,7 +53,7 @@ def run_for(display, mood, frames, before_frame=None):
         count += 1
         return count > frames
 
-    daemon.run(display, mood, face.Screen(), stopping=stopping, clock=clock, pause=clock.pause)
+    daemon.run(display, mood, face.Screen(), talk, stopping=stopping, clock=clock, pause=clock.pause)
     return clock
 
 
@@ -162,8 +162,7 @@ def test_the_button_asks_and_the_answer_moves_the_face():
             talk.events.put(Finished())
         states.append(mood.state)
 
-    daemon.run(display, mood, face.Screen(), talk, stopping=_frames(14, script, display),
-               clock=(clock := FakeClock()), pause=clock.pause)
+    run_for(display, mood, 14, script, talk=talk)
     assert talk.presses == 1
     assert talk.releases == [pytest.approx(0.5)]
     assert State.SPEAKING in states
@@ -183,18 +182,16 @@ def test_a_failed_answer_shows_an_error():
         if count == 8:
             talk.events.put(Failed("no network"))
 
-    daemon.run(display, mood, face.Screen(), talk, stopping=_frames(10, script, display),
-               clock=(clock := FakeClock()), pause=clock.pause)
+    run_for(display, mood, 10, script, talk=talk)
     assert mood.state is State.ERROR
 
 
-def _frames(frames, before_frame, display):
-    count = 0
 
-    def stopping():
-        nonlocal count
-        before_frame(count, display)
-        count += 1
-        return count > frames
-
-    return stopping
+def test_a_release_with_no_press_is_ignored():
+    display = FakeDisplay()
+    mood = Mood(chooser=random.Random(1))
+    talk = FakeTalk()
+    display.button_events.put(False)
+    run_for(display, mood, 3, talk=talk)
+    assert talk.releases == []
+    assert mood.state is State.IDLE
