@@ -174,29 +174,44 @@ def test_the_gateway_client_reads_lines(monkeypatch):
     assert sent == {"url": "https://gateway.example/ask", "body": b"RIFF", "timeout": 7}
 
 
-def fake_arecord(folder, script):
-    """An `arecord` on PATH that runs `script` instead of recording."""
+
+def fake_arecord(folder, monkeypatch, script):
+    """Put an `arecord` on PATH that runs `script` instead of recording."""
     program = folder / "arecord"
     program.write_text(f"#!/bin/sh\n{script}\n")
     program.chmod(0o755)
-    return f"{folder}:{os.environ['PATH']}"
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+
+
+def wait_for(marker):
+    deadline = time.monotonic() + 5
+    while not marker.exists():
+        assert time.monotonic() < deadline, f"{marker.name} never appeared"
+        time.sleep(0.01)
 
 
 def test_stopping_the_recorder_keeps_its_complaint_out_of_the_log(tmp_path, monkeypatch, caplog, capfd):
-    script = "trap 'echo read error: Interrupted system call >&2; exit 1' TERM\nwhile :; do sleep 0.05; done"
-    monkeypatch.setenv("PATH", fake_arecord(tmp_path, script))
+    fake_arecord(tmp_path, monkeypatch, f"""
+trap 'touch {tmp_path}/stopped; echo read error: Interrupted system call >&2; exit 1' TERM
+touch {tmp_path}/ready
+while :; do sleep 0.01; done""")
     recorder = conversation.Recorder("fake")
     recorder.start()
-    time.sleep(0.2)
+    wait_for(tmp_path / "ready")
     recorder.stop()
+    assert (tmp_path / "stopped").exists()
     assert "Interrupted" not in caplog.text
     assert "Interrupted" not in capfd.readouterr().err
 
 
 def test_a_recorder_that_quits_by_itself_is_logged(tmp_path, monkeypatch, caplog):
-    monkeypatch.setenv("PATH", fake_arecord(tmp_path, "echo audio open error: No such device >&2; exit 1"))
+    fake_arecord(tmp_path, monkeypatch, f"""
+echo audio open error: No such device >&2
+touch {tmp_path}/ready
+exit 1""")
     recorder = conversation.Recorder("fake")
     recorder.start()
-    time.sleep(0.2)
+    wait_for(tmp_path / "ready")
+    time.sleep(0.05)
     recorder.stop()
     assert "arecord: audio open error: No such device" in caplog.text

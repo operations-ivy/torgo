@@ -134,7 +134,11 @@ class Recorder:
         self._process.wait()
         if self._reader:
             self._reader.join()
-        if quit_early and self._process.stderr and (complaint := self._process.stderr.read().strip()):
+        complaint = b""
+        if self._process.stderr:
+            complaint = self._process.stderr.read().strip()
+            self._process.stderr.close()
+        if quit_early and complaint:
             log.warning("arecord: %s", complaint.decode(errors="replace"))
         self._process = None
         self._reader = None
@@ -142,7 +146,8 @@ class Recorder:
 
     def _read(self, process: subprocess.Popen[bytes]) -> None:
         if process.stdout:
-            self._pcm = process.stdout.read()
+            with process.stdout:
+                self._pcm = process.stdout.read()
 
 
 class Player:
