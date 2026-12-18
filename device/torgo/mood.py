@@ -73,21 +73,19 @@ class Mood:
 
     def speaking(self, envelope: tuple[float, ...], step: float, now: float) -> None:
         """A sentence starts to play; `envelope` is its loudness every `step` seconds."""
-        if self.state not in ANSWERING:
-            return
-        self._last_activity = now
-        if self.state is not State.SPEAKING:
-            self._enter(State.SPEAKING, now)
-        self._envelope = envelope
-        self._envelope_step = step
-        self._sentence_started = now
+        self._voice(State.SPEAKING, envelope, step, now)
 
     def missed(self, envelope: tuple[float, ...], step: float, now: float) -> None:
         """Nothing was heard, and torgo says so; `envelope` as for `speaking`."""
+        self._voice(State.PUZZLED, envelope, step, now)
+
+    def _voice(self, state: State, envelope: tuple[float, ...], step: float, now: float) -> None:
+        """Play a sentence with this face; one face carries on over sentences."""
         if self.state not in ANSWERING:
             return
         self._last_activity = now
-        self._enter(State.PUZZLED, now)
+        if self.state is not state:
+            self._enter(state, now)
         self._envelope = envelope
         self._envelope_step = step
         self._sentence_started = now

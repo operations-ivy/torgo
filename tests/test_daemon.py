@@ -186,7 +186,6 @@ def test_a_failed_answer_shows_an_error():
     assert mood.state is State.ERROR
 
 
-
 def test_nothing_heard_looks_puzzled():
     display = FakeDisplay()
     mood = Mood(chooser=random.Random(1))

@@ -59,6 +59,13 @@ def reply(question: str, brain: Brain, voice: Voice) -> Iterator[str]:
     yield _line({"done": True})
 
 
+def missed(voice: Voice) -> Iterator[str]:
+    """Nothing was heard: say so, marked as such."""
+    yield _line({"heard": ""})
+    yield _line({**_spoken(voice.say(MISSED)), "missed": True})
+    yield _line({"done": True})
+
+
 def _spoken(speech: Speech) -> dict[str, object]:
     return {"say": speech.text, "audio": base64.b64encode(speech.wav).decode(), "ms": speech.milliseconds}
 
@@ -110,13 +117,7 @@ def create_app(ears: Ears, brain: Brain, voice: Voice, context: ContextStore) ->
         except BadAudio as error:
             return Response(_line({"error": str(error)}), status=400, mimetype="application/x-ndjson")
         if not heard:
-
-            def missed() -> Iterator[str]:
-                yield _line({"heard": ""})
-                yield _line({**_spoken(voice.say(MISSED)), "missed": True})
-                yield _line({"done": True})
-
-            return Response(missed(), mimetype="application/x-ndjson")
+            return Response(missed(voice), mimetype="application/x-ndjson")
 
         def stream() -> Iterator[str]:
             yield _line({"heard": heard})

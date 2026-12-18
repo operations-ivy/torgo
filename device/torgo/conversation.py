@@ -4,8 +4,9 @@ recording to the gateway, play the answer a sentence at a time.
 The daemon calls `press()` and `release()` from its frame loop and must not
 wait, so the work runs on threads; what the face should do comes back on
 `events`: `Speaking` as each sentence starts to play, then `Finished`, or
-`Failed`; `Missed` when the gateway heard nothing and says so. A press while torgo is still answering cuts the answer off, and
-nothing from the old answer reaches `events` after that.
+`Failed`; `Missed` when the gateway heard nothing and says so. A press
+while torgo is still answering cuts the answer off, and nothing from the old
+answer reaches `events` after that.
 
 Only the standard library and ALSA's `arecord` and `aplay`, so it runs on
 Raspberry Pi OS's own Python.
@@ -244,8 +245,11 @@ class Conversation:
                 elif "say" in message:
                     wav = base64.b64decode(message["audio"])
                     loudness = envelope(wav)
-                    news = Missed(loudness) if message.get("missed") else Speaking(message["say"], loudness)
-                    self._send(news, cancelled)
+                    if message.get("missed"):
+                        event = Missed(loudness)
+                    else:
+                        event = Speaking(message["say"], loudness)
+                    self._send(event, cancelled)
                     log.info("say: %s", message["say"])
                     self._player.play(wav, cancelled)
                 elif "error" in message:
