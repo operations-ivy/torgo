@@ -58,18 +58,19 @@ def height_of(strokes):
 
 
 def test_speaking_the_mouth_opens_with_the_voice():
-    eyes_and_frame = len(face.expression(State.IDLE, tick=2).strokes) - 2
-    quiet = face.expression(State.SPEAKING, tick=2, level=0.0).strokes[eyes_and_frame:]
-    loud = face.expression(State.SPEAKING, tick=2, level=1.0).strokes[eyes_and_frame:]
-    assert height_of(quiet) < height_of(loud)
+    quiet = face.expression(State.SPEAKING, tick=2, level=0.0).strokes
+    loud = face.expression(State.SPEAKING, tick=2, level=1.0).strokes
+    # The strokes that change with the voice are the mouth's.
+    quiet_mouth = [stroke for stroke in quiet if stroke not in loud]
+    loud_mouth = [stroke for stroke in loud if stroke not in quiet]
+    assert quiet_mouth
+    assert height_of(quiet_mouth) < height_of(loud_mouth)
 
 
 def test_idle_puts_its_shades_on_now_and_then():
-    shaded = sum(face._cool(tick) for tick in range(face.COOL_EVERY))
+    plain = face.expression(State.IDLE, tick=0)
+    shaded = sum(face.expression(State.IDLE, tick) != plain for tick in range(face.COOL_EVERY))
     assert shaded == face.COOL_FOR
-    plain = face.expression(State.IDLE, tick=0).strokes
-    cool = face.expression(State.IDLE, tick=face.COOL_EVERY - 1).strokes
-    assert plain != cool
 
 
 def test_dizzy_eyes_spin():

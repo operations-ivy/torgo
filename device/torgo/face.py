@@ -23,7 +23,7 @@ import enum
 import functools
 import math
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
@@ -49,6 +49,8 @@ BLUE = "#3e9fe1"
 VIOLET = "#9b60e4"
 WARN = "#cfd2a8"
 ERROR = "#c25f73"
+# The beam switched off: a line drawn in it cuts a gap in a lit shape.
+UNLIT = "black"
 
 # The face's layout, in pixels: a ( ) frame across nearly the whole width,
 # kept above the corner the ESP32 covers.
@@ -191,14 +193,17 @@ Eye = Callable[[Point, str], tuple[Stroke, ...]]
 
 def _bracket(side: int, color: str = DIM) -> Stroke:
     """One of the face's ( ) brackets: side -1 is the left one, 1 the right."""
-    centre_x, centre_y = FACE_CENTRE
     start = 180.0 - BRACKET_SWEEP if side < 0 else -BRACKET_SWEEP
     end = 180.0 + BRACKET_SWEEP if side < 0 else BRACKET_SWEEP
-    return Stroke(_arc((centre_x, centre_y), BRACKET_RADII, start, end, steps=16), color)
+    return Stroke(_arc(FACE_CENTRE, BRACKET_RADII, start, end, steps=16), color)
 
 
 def _brackets(color: str = DIM) -> tuple[Stroke, ...]:
     return (_bracket(-1, color), _bracket(1, color))
+
+
+def _rectangle(left: float, top: float, right: float, bottom: float) -> tuple[Point, ...]:
+    return ((left, top), (right, top), (right, bottom), (left, bottom))
 
 
 def _circle(centre: Point, radius: float, color: str, *, fill: str | None = None) -> Stroke:
@@ -290,20 +295,14 @@ def _wide_eye(centre: Point, color: str) -> tuple[Stroke, ...]:
 
 def _shades() -> tuple[Stroke, ...]:
     """⌐■■: square dark lenses lit at the rim, a bridge, and the arm."""
-    strokes = []
-    for centre_x, centre_y in (LEFT_EYE, RIGHT_EYE):
-        half = EYE_RADIUS
-        top = centre_y - half + 6
-        corners = (
-            (centre_x - half, top),
-            (centre_x + half, top),
-            (centre_x + half, top + 2 * half - 12),
-            (centre_x - half, top + 2 * half - 12),
-        )
-        strokes.append(Stroke(corners, BRIGHT, closed=True, fill=GLASS))
-    left_x, left_y = LEFT_EYE
+    left_x, eye_y = LEFT_EYE
     right_x, _ = RIGHT_EYE
-    top = left_y - EYE_RADIUS + 6
+    top = eye_y - EYE_RADIUS + 6
+    bottom = eye_y + EYE_RADIUS - 6
+    strokes = [
+        Stroke(_rectangle(centre_x - EYE_RADIUS, top, centre_x + EYE_RADIUS, bottom), BRIGHT, closed=True, fill=GLASS)
+        for centre_x in (left_x, right_x)
+    ]
     strokes.append(Stroke(((left_x + EYE_RADIUS, top + 8), (right_x - EYE_RADIUS, top + 8)), BRIGHT))
     arm = ((left_x - EYE_RADIUS, top + 2), (left_x - EYE_RADIUS - 16, top + 2), (left_x - EYE_RADIUS - 16, top + 14))
     strokes.append(Stroke(arm, BRIGHT))
@@ -340,8 +339,9 @@ def _block(color: str) -> tuple[Stroke, ...]:
     """▃▃: a lit bar, gritted."""
     centre_x, centre_y = MOUTH
     half = MOUTH_HALF_WIDTH * 0.7
-    corners = ((centre_x - half, centre_y), (centre_x + half, centre_y), (centre_x + half, centre_y + 14), (centre_x - half, centre_y + 14))
-    return (Stroke(corners, color, closed=True, fill=color), Stroke(((centre_x, centre_y), (centre_x, centre_y + 14)), "black"))
+    bar = _rectangle(centre_x - half, centre_y, centre_x + half, centre_y + 14)
+    gap = ((centre_x, centre_y), (centre_x, centre_y + 14))
+    return (Stroke(bar, color, closed=True, fill=color), Stroke(gap, UNLIT))
 
 
 def _wobble(tick: int, color: str) -> tuple[Stroke, ...]:
@@ -362,8 +362,7 @@ def _snores(tick: int) -> tuple[Stroke, ...]:
         size = 4 + 2 * place
         left = 182 + 12 * place
         top = 40 - 2 * rise - 6 * place
-        corners = ((left, top), (left + size, top), (left + size, top + size), (left, top + size))
-        strokes.append(Stroke(corners, DIM, closed=True, fill=DIM))
+        strokes.append(Stroke(_rectangle(left, top, left + size, top + size), DIM, closed=True, fill=DIM))
     return tuple(strokes)
 
 
@@ -408,8 +407,8 @@ def expression(
         case State.LOW_BATTERY:
             return _face(_half_eye, _flat(WARN), WARN)
         case State.SLEEPING:
-            expression = _face(_sleepy_eye, _smile(DIM), DIM)
-            return Expression(expression.strokes + _snores(tick))
+            asleep = _face(_sleepy_eye, _smile(DIM), DIM)
+            return Expression(asleep.strokes + _snores(tick))
         case State.DIZZY:
             left = _watching_eye(turn=tick * 40)(LEFT_EYE, TEXT)
             right = _watching_eye(turn=-tick * 40)(RIGHT_EYE, TEXT)
