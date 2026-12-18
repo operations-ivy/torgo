@@ -1,0 +1,37 @@
+"""Run the gateway: `python -m torgo_gateway`.
+
+Settings come from the environment:
+  CLAUDE_CODE_OAUTH_TOKEN  the subscription token (`claude setup-token`), read by the CLI
+  MODEL_DIR       where Whisper's model and Piper's voice are kept (default /models)
+  WHISPER_MODEL   (default small.en)
+  VOICE           Piper's voice (default en_US-danny-low)
+  CLAUDE_MODEL    (default haiku)
+  PORT            (default 8080)
+"""
+
+import os
+
+import brick_observe
+
+brick_observe.init("torgo-gateway")
+
+from .answering import Brain  # noqa: E402
+from .hearing import Ears  # noqa: E402
+from .speaking import Voice  # noqa: E402
+from .web import create_app  # noqa: E402
+
+log = brick_observe.get_logger(__name__)
+
+
+def main() -> None:
+    model_dir = os.environ.get("MODEL_DIR", "/models")
+    ears = Ears(f"{model_dir}/whisper", os.environ.get("WHISPER_MODEL", "small.en"))
+    voice = Voice(f"{model_dir}/voices", os.environ.get("VOICE", "en_US-danny-low"))
+    brain = Brain(model=os.environ.get("CLAUDE_MODEL", "haiku"))
+    port = int(os.environ.get("PORT", "8080"))
+    log.info("listening on port %d", port)
+    create_app(ears, brain, voice).run(host="0.0.0.0", port=port, threaded=True)
+
+
+if __name__ == "__main__":
+    main()

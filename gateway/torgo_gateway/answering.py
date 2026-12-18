@@ -1,0 +1,60 @@
+"""The answer: Claude Code in print mode on the owner's subscription.
+
+`claude -p` with Haiku, every built-in tool off, no settings files, no MCP
+servers and no saved sessions: it can only talk. The token comes from
+CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`), which the CLI reads itself.
+"""
+
+import subprocess
+
+PERSONA = (
+    "You are torgo, a small pocket gadget with a pixel face and dark round shades. "
+    "You have some attitude: dry, a little sardonic, never mean, and brief. "
+    "Your answer is spoken aloud and shown in a small speech bubble, so answer in "
+    "one to three short sentences of plain speech: no lists, no markdown, no emoji, "
+    "and spell out symbols and units as they're said."
+)
+
+
+class AnswerFailed(RuntimeError):
+    """Claude didn't answer: a timeout, a refused token, a missing CLI."""
+
+
+def command(question: str, *, model: str, persona: str) -> list[str]:
+    return [
+        "claude",
+        "-p",
+        "--model", model,
+        "--tools", "",
+        "--setting-sources", "",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        "--system-prompt", persona,
+        question,
+    ]
+
+
+class Brain:
+    def __init__(self, *, model: str = "haiku", persona: str = PERSONA, timeout: float = 45.0) -> None:
+        self.model = model
+        self.persona = persona
+        self.timeout = timeout
+
+    def answer(self, question: str) -> str:
+        try:
+            finished = subprocess.run(
+                command(question, model=self.model, persona=self.persona),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=self.timeout,
+                check=False,
+            )
+        except FileNotFoundError as error:
+            raise AnswerFailed("the claude CLI isn't installed") from error
+        except subprocess.TimeoutExpired as error:
+            raise AnswerFailed(f"no answer in {self.timeout:.0f} s") from error
+        if finished.returncode != 0:
+            detail = (finished.stderr or finished.stdout).strip().splitlines()[-1:] or ["no output"]
+            raise AnswerFailed(f"claude exited {finished.returncode}: {detail[0]}")
+        return finished.stdout.strip()
