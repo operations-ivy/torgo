@@ -5,11 +5,12 @@ CRT colors: the shapes are vector lines, drawn two big pixels thick on a
 120x140 grid of 2 px pixels with no smoothing, with a blocky glow, a faint
 afterglow from the last frame, and a seam between the big pixels.
 
-The character has some attitude: small dark round shades and a sneaky
-smirk by default. The shades move with the
-mood: pulled down to peek when listening, slid down the nose when
-surprised, cracked on an error, knocked off when dizzy. Speaking turns the
-mouth into a waveform that moves with the voice. The face never shows text:
+The character is drawn in kaomoji: a ( ) frame, two glyph eyes and a wide
+mouth, one mood a state. Idle is (◕‿‿◕) and blinks, and now and then puts
+its shades on (⌐■_■); listening watches ( ⚆⚆ ) with the eyes following the
+tilt; thinking turns its eyes (✜‿‿✜); speaking opens the mouth with the
+voice (◕◡◡◕); an error is (☓‿‿☓), low battery (≖__≖), asleep (⇀‿‿↼),
+dizzy spins the eyes and surprised is (°▃▃°). The face never shows text:
 the answer goes to the ESP32's speech bubble.
 
 `expression()` turns torgo's state (plus the animation tick, the voice's
@@ -21,7 +22,7 @@ covers (`keep_clear` in settings.yaml).
 import enum
 import functools
 import math
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import NamedTuple
@@ -49,15 +50,20 @@ VIOLET = "#9b60e4"
 WARN = "#cfd2a8"
 ERROR = "#c25f73"
 
-# The face's layout, in pixels.
-LEFT_EYE = (84.0, 112.0)
-RIGHT_EYE = (152.0, 112.0)
-# The lenses are perfect circles of this radius, in pixels.
-LENS_RADIUS = 22.0
-MOUTH = (118.0, 186.0)
+# The face's layout, in pixels: a ( ) frame across nearly the whole width,
+# kept above the corner the ESP32 covers.
+FACE_CENTRE = (120.0, 112.0)
+BRACKET_RADII = (106.0, 118.0)
+BRACKET_SWEEP = 34.0  # degrees each way from the middle
+LEFT_EYE = (76.0, 98.0)
+RIGHT_EYE = (164.0, 98.0)
+EYE_RADIUS = 28.0
+MOUTH = (120.0, 158.0)
 MOUTH_HALF_WIDTH = 34.0
-# Ticks between glints across the shades while idle (at about 10 frames a second).
-GLINT_EVERY = 60
+# Idle puts its shades on for COOL_FOR ticks out of every COOL_EVERY
+# (about 4 s a minute, at about 10 frames a second).
+COOL_EVERY = 600
+COOL_FOR = 40
 
 SETTINGS_PATH = Path(__file__).resolve().parent.parent / "settings.yaml"
 
@@ -177,197 +183,198 @@ def _rotate(points: Iterable[Point], centre: Point, degrees: float) -> tuple[Poi
     )
 
 
-# The parts of the face.
+# The parts of the face. Each eye and mouth is a kaomoji glyph drawn as
+# glowing lines: ◕ ⚆ ✜ ☓ ° ≖ ⇀↼ ■ for eyes, ‿‿ __ ◡◡ ▃▃ for mouths.
+
+Eye = Callable[[Point, str], tuple[Stroke, ...]]
 
 
-def _shades(
-    color: str = TEXT,
-    *,
-    lowered: float = 0.0,
-    tilt: float = 0.0,
-    glint: float | None = None,
-    cracked: bool = False,
-) -> tuple[Stroke, ...]:
-    """Two dark round lenses and a bridge; `glint` (0 to 1) sweeps a shine across."""
-    strokes = []
-    for eye_x, eye_y in (LEFT_EYE, RIGHT_EYE):
-        lens = _arc((eye_x, eye_y + lowered), (LENS_RADIUS, LENS_RADIUS), steps=40)
-        strokes.append(Stroke(lens, color, closed=True, fill=GLASS, circle=True))
-    left_x, right_x = LEFT_EYE[0], RIGHT_EYE[0]
-    middle_x = (left_x + right_x) / 2
-    bridge_y = LEFT_EYE[1] + lowered - 2
-    strokes.append(Stroke(_arc((middle_x, bridge_y), (8, 5), 200, 340, steps=8), color))
-    if glint is not None:
-        for eye_x, eye_y in (LEFT_EYE, RIGHT_EYE):
-            shine_x = eye_x - LENS_RADIUS + 10 + glint * (2 * LENS_RADIUS - 20)
-            centre_y = eye_y + lowered
-            strokes.append(Stroke(((shine_x - 4, centre_y + 9), (shine_x + 4, centre_y - 9)), BRIGHT))
-    if cracked:
-        eye_x, eye_y = RIGHT_EYE
-        centre_y = eye_y + lowered
-        crack = (
-            (eye_x - 14, centre_y - 13),
-            (eye_x - 3, centre_y - 2),
-            (eye_x - 8, centre_y + 4),
-            (eye_x + 6, centre_y + 14),
-        )
-        strokes.append(Stroke(crack, color))
-    if tilt:
-        centre = (middle_x, LEFT_EYE[1] + lowered)
-        strokes = [replace(stroke, points=_rotate(stroke.points, centre, tilt)) for stroke in strokes]
-    return tuple(strokes)
+def _bracket(side: int, color: str = DIM) -> Stroke:
+    """One of the face's ( ) brackets: side -1 is the left one, 1 the right."""
+    centre_x, centre_y = FACE_CENTRE
+    start = 180.0 - BRACKET_SWEEP if side < 0 else -BRACKET_SWEEP
+    end = 180.0 + BRACKET_SWEEP if side < 0 else BRACKET_SWEEP
+    return Stroke(_arc((centre_x, centre_y), BRACKET_RADII, start, end, steps=16), color)
 
 
-def _peeking_eyes(
-    radius: float,
-    color: str = TEXT,
-    *,
-    lowered: float,
-    gaze: Point = (0.0, 0.0),
-    blinking: bool = False,
-) -> tuple[Stroke, ...]:
-    """Eyes peeking over shades lowered by `lowered`: the tops of two dots
-    sitting on the lenses' rims. Gaze slides them along the rim."""
-    look_across = gaze[0]
-    strokes = []
-    for eye_x, eye_y in (LEFT_EYE, RIGHT_EYE):
-        rim = eye_y + lowered - LENS_RADIUS - 1
-        centre = (eye_x + 8 * look_across, rim)
-        left, right = centre[0] - radius, centre[0] + radius
-        if blinking:
-            strokes.append(Stroke(((left, rim - 2), (right, rim - 2)), color))
+def _brackets(color: str = DIM) -> tuple[Stroke, ...]:
+    return (_bracket(-1, color), _bracket(1, color))
+
+
+def _circle(centre: Point, radius: float, color: str, *, fill: str | None = None) -> Stroke:
+    return Stroke(_arc(centre, (radius, radius)), color, closed=True, fill=fill, circle=True)
+
+
+def _looking(centre: Point, gaze: Point, reach: float) -> Point:
+    return (centre[0] + reach * gaze[0], centre[1] + reach * gaze[1])
+
+
+def _round_eye(gaze: Point = (0.0, 0.0)) -> Eye:
+    """◕: a ring with its upper quarter lit, the lit part following the gaze."""
+
+    def draw(centre: Point, color: str) -> tuple[Stroke, ...]:
+        pupil_centre = _looking(centre, gaze, 6)
+        quarter = (pupil_centre,) + _arc(pupil_centre, (EYE_RADIUS - 7,) * 2, -100, -10, steps=8)
+        return (_circle(centre, EYE_RADIUS, color), Stroke(quarter, color, closed=True, fill=color))
+
+    return draw
+
+
+def _watching_eye(gaze: Point = (0.0, 0.0), turn: float | None = None) -> Eye:
+    """⚆: a ring with a small ring inside, at the gaze or (dizzy) going round."""
+
+    def draw(centre: Point, color: str) -> tuple[Stroke, ...]:
+        if turn is None:
+            pupil_centre = _looking(centre, gaze, EYE_RADIUS - 12)
         else:
-            # A block sitting on the rim: square pixels, square eyes.
-            block = ((left, rim - radius), (right, rim - radius), (right, rim - 2), (left, rim - 2))
-            strokes.append(Stroke(block, color, closed=True, fill=color))
-    return tuple(strokes)
+            angle = math.radians(turn)
+            reach = EYE_RADIUS - 12
+            pupil_centre = (centre[0] + reach * math.cos(angle), centre[1] + reach * math.sin(angle))
+        return (_circle(centre, EYE_RADIUS, color), _circle(pupil_centre, 7, color, fill=color))
+
+    return draw
 
 
-def _brow(color: str = TEXT, *, raised: float = 10.0) -> Stroke:
-    """One cocked eyebrow, over the left eye."""
-    eye_x, eye_y = LEFT_EYE
-    top = eye_y - LENS_RADIUS - raised
-    return Stroke(((eye_x - 20, top + 6), (eye_x, top - 2), (eye_x + 18, top + 2)), color)
+def _shut_eye(centre: Point, color: str) -> tuple[Stroke, ...]:
+    """A blink: a line across."""
+    centre_x, centre_y = centre
+    return (Stroke(((centre_x - EYE_RADIUS, centre_y), (centre_x + EYE_RADIUS, centre_y)), color),)
 
 
-def _smirk(color: str = TEXT) -> Stroke:
-    """Flat on the left, curling up on the right."""
-    mouth_x, mouth_y = MOUTH
-    left = mouth_x - MOUTH_HALF_WIDTH + 6
-    return Stroke(
-        (
-            (left, mouth_y + 3),
-            (mouth_x - 4, mouth_y + 5),
-            (mouth_x + 10, mouth_y + 4),
-            (mouth_x + 20, mouth_y),
-            (mouth_x + 27, mouth_y - 8),
-            (mouth_x + 29, mouth_y - 13),
-        ),
-        color,
+def _sleepy_eye(centre: Point, color: str) -> tuple[Stroke, ...]:
+    """⇀ and ↼: a line with a barb on its inner end (the nose side)."""
+    centre_x, centre_y = centre
+    inward = 1 if centre_x < FACE_CENTRE[0] else -1
+    tip = (centre_x + inward * EYE_RADIUS, centre_y)
+    line = ((centre_x - inward * EYE_RADIUS, centre_y), tip)
+    barb = (tip, (tip[0] - inward * 12, centre_y - 10))
+    return (Stroke(line, color), Stroke(barb, color))
+
+
+def _half_eye(centre: Point, color: str) -> tuple[Stroke, ...]:
+    """≖: a heavy lid across, the eye's lower half showing under it."""
+    centre_x, centre_y = centre
+    lid = ((centre_x - EYE_RADIUS, centre_y), (centre_x + EYE_RADIUS, centre_y))
+    under = _arc((centre_x, centre_y + 2), (EYE_RADIUS - 8, EYE_RADIUS - 10), 0, 180, steps=12)
+    return (Stroke(lid, color), Stroke(under, color, closed=True, fill=color))
+
+
+def _star_eye(turn: float) -> Eye:
+    """✜: four lit petals around the middle, turning slowly."""
+
+    def draw(centre: Point, color: str) -> tuple[Stroke, ...]:
+        petals = []
+        for quarter in range(4):
+            angle = math.radians(turn + 90 * quarter)
+            petal_centre = (centre[0] + 14 * math.cos(angle), centre[1] + 14 * math.sin(angle))
+            petals.append(_circle(petal_centre, 7, color, fill=color))
+        return tuple(petals)
+
+    return draw
+
+
+def _cross_eye(centre: Point, color: str) -> tuple[Stroke, ...]:
+    """☓."""
+    centre_x, centre_y = centre
+    reach = EYE_RADIUS - 6
+    return (
+        Stroke(((centre_x - reach, centre_y - reach), (centre_x + reach, centre_y + reach)), color),
+        Stroke(((centre_x - reach, centre_y + reach), (centre_x + reach, centre_y - reach)), color),
     )
 
 
-def _flat(color: str = TEXT, half_width: float = 16.0, offset: float = 0.0) -> Stroke:
-    mouth_x, mouth_y = MOUTH
-    centre_x = mouth_x + offset
-    return Stroke(((centre_x - half_width, mouth_y), (centre_x + half_width, mouth_y)), color)
+def _wide_eye(centre: Point, color: str) -> tuple[Stroke, ...]:
+    """°: small and high, as if the brows shot up."""
+    return (_circle((centre[0], centre[1] - 12), 11, color),)
 
 
-def _open_mouth(radii: tuple[float, float], color: str = TEXT, down: float = 0.0) -> Stroke:
-    mouth_x, mouth_y = MOUTH
-    return Stroke(_arc((mouth_x, mouth_y + down), radii, steps=20), color, closed=True)
-
-
-def _waveform(level: float, tick: int, color: str = TEXT) -> Stroke:
-    """The voice as a trace: louder is taller; it leans up to the right, like the smirk."""
-    mouth_x, mouth_y = MOUTH
-    height = 2 + 12 * max(0.0, min(1.0, level))
-    steps = 36
-    points = []
-    for step in range(steps + 1):
-        along = step / steps
-        envelope = math.sin(math.pi * along)
-        wave = math.sin(2 * math.pi * 3 * along + tick * 1.7) + 0.4 * math.sin(
-            2 * math.pi * 7 * along - tick * 2.3
-        )
-        points.append(
-            (
-                mouth_x - MOUTH_HALF_WIDTH + 2 * MOUTH_HALF_WIDTH * along,
-                mouth_y + 3 - 6 * along + height * envelope * wave / 1.4,
-            )
-        )
-    return Stroke(tuple(points), color)
-
-
-def _zigzag(tick: int, color: str) -> Stroke:
-    mouth_x, mouth_y = MOUTH
-    return Stroke(
-        tuple(
-            (mouth_x - MOUTH_HALF_WIDTH + 8 * step, mouth_y + (5 if (step + tick) % 2 else -5))
-            for step in range(9)
-        ),
-        color,
-    )
-
-
-def _wobble(tick: int, color: str = TEXT) -> Stroke:
-    mouth_x, mouth_y = MOUTH
-    steps = 24
-    return Stroke(
-        tuple(
-            (
-                mouth_x - 26 + 52 * step / steps,
-                mouth_y + 5 * math.sin(2 * math.pi * 1.5 * step / steps + tick * 0.9),
-            )
-            for step in range(steps + 1)
-        ),
-        color,
-    )
-
-
-def _thinking_dots(tick: int) -> tuple[Stroke, ...]:
-    mouth_x, mouth_y = MOUTH
-    showing = tick % 4
+def _shades() -> tuple[Stroke, ...]:
+    """⌐■■: square dark lenses lit at the rim, a bridge, and the arm."""
     strokes = []
-    for place in range(showing):
-        left = mouth_x + 2 + 14 * place
-        square = ((left, mouth_y - 2), (left + 4, mouth_y - 2), (left + 4, mouth_y + 2), (left, mouth_y + 2))
-        strokes.append(Stroke(square, VIOLET, closed=True, fill=VIOLET))
+    for centre_x, centre_y in (LEFT_EYE, RIGHT_EYE):
+        half = EYE_RADIUS
+        top = centre_y - half + 6
+        corners = (
+            (centre_x - half, top),
+            (centre_x + half, top),
+            (centre_x + half, top + 2 * half - 12),
+            (centre_x - half, top + 2 * half - 12),
+        )
+        strokes.append(Stroke(corners, BRIGHT, closed=True, fill=GLASS))
+    left_x, left_y = LEFT_EYE
+    right_x, _ = RIGHT_EYE
+    top = left_y - EYE_RADIUS + 6
+    strokes.append(Stroke(((left_x + EYE_RADIUS, top + 8), (right_x - EYE_RADIUS, top + 8)), BRIGHT))
+    arm = ((left_x - EYE_RADIUS, top + 2), (left_x - EYE_RADIUS - 16, top + 2), (left_x - EYE_RADIUS - 16, top + 14))
+    strokes.append(Stroke(arm, BRIGHT))
     return tuple(strokes)
 
 
-def _spirals(tick: int) -> tuple[Stroke, ...]:
-    strokes = []
-    for eye_x, eye_y in (LEFT_EYE, RIGHT_EYE):
-        steps = 40
-        points = []
-        for step in range(steps + 1):
-            along = step / steps
-            angle = 2 * math.pi * 1.6 * along + tick * 0.6
-            radius = 4 + 20 * along
-            points.append((eye_x + radius * math.cos(angle), eye_y + radius * math.sin(angle)))
-        strokes.append(Stroke(tuple(points)))
-    return tuple(strokes)
+def _smile(color: str) -> tuple[Stroke, ...]:
+    """‿‿: two shallow cups side by side."""
+    centre_x, centre_y = MOUTH
+    half = MOUTH_HALF_WIDTH / 2
+    return tuple(
+        Stroke(_arc((centre_x + side * half, centre_y), (half, 10), 0, 180, steps=12), color) for side in (-1, 1)
+    )
+
+
+def _flat(color: str, half_width: float = MOUTH_HALF_WIDTH * 0.8) -> tuple[Stroke, ...]:
+    """__ (or a short _)."""
+    centre_x, centre_y = MOUTH
+    return (Stroke(((centre_x - half_width, centre_y + 8), (centre_x + half_width, centre_y + 8)), color),)
+
+
+def _talking(level: float, tick: int, color: str) -> tuple[Stroke, ...]:
+    """◡◡ opening with the voice's loudness (0 to 1), never quite still."""
+    centre_x, centre_y = MOUTH
+    half = MOUTH_HALF_WIDTH / 2
+    depth = 4 + 18 * max(0.0, min(1.0, level)) + (tick % 2)
+    return tuple(
+        Stroke(_arc((centre_x + side * half, centre_y - 2), (half - 2, depth), 0, 180, steps=12), color, closed=True)
+        for side in (-1, 1)
+    )
+
+
+def _block(color: str) -> tuple[Stroke, ...]:
+    """▃▃: a lit bar, gritted."""
+    centre_x, centre_y = MOUTH
+    half = MOUTH_HALF_WIDTH * 0.7
+    corners = ((centre_x - half, centre_y), (centre_x + half, centre_y), (centre_x + half, centre_y + 14), (centre_x - half, centre_y + 14))
+    return (Stroke(corners, color, closed=True, fill=color), Stroke(((centre_x, centre_y), (centre_x, centre_y + 14)), "black"))
+
+
+def _wobble(tick: int, color: str) -> tuple[Stroke, ...]:
+    """A wavy line that won't hold still."""
+    centre_x, centre_y = MOUTH
+    points = tuple(
+        (centre_x - MOUTH_HALF_WIDTH + step * 4, centre_y + 6 + 5 * math.sin(step * 0.9 + tick * 0.8))
+        for step in range(int(2 * MOUTH_HALF_WIDTH / 4) + 1)
+    )
+    return (Stroke(points, color),)
 
 
 def _snores(tick: int) -> tuple[Stroke, ...]:
-    """Two small z's drifting up from above the right lens."""
-    eye_x, eye_y = RIGHT_EYE
+    """Small blocks drifting up over the right bracket, one after another."""
     strokes = []
-    for place in range(2):
-        rise = (tick * 2 + place * 22) % 44
-        size = 12 + 4 * place
-        left = eye_x + 22 + 14 * place
-        top = eye_y - 40 - rise
-        corners = ((left, top), (left + size, top), (left, top + size), (left + size, top + size))
-        strokes.append(Stroke(corners, DIM))
+    for place in range(3):
+        rise = (tick // 4 + place * 4) % 12
+        size = 4 + 2 * place
+        left = 182 + 12 * place
+        top = 40 - 2 * rise - 6 * place
+        corners = ((left, top), (left + size, top), (left + size, top + size), (left, top + size))
+        strokes.append(Stroke(corners, DIM, closed=True, fill=DIM))
     return tuple(strokes)
 
 
-def _glint(tick: int) -> float | None:
-    """Where the idle glint is across the lenses (0 to 1), or None between glints."""
-    phase = tick % GLINT_EVERY
-    return phase / 6 if phase <= 6 else None
+def _cool(tick: int) -> bool:
+    """Whether idle has its shades on: for COOL_FOR ticks out of every COOL_EVERY."""
+    return tick % COOL_EVERY >= COOL_EVERY - COOL_FOR
+
+
+def _face(eye: Eye, mouth: tuple[Stroke, ...], color: str, bracket: str = DIM) -> Expression:
+    eyes = eye(LEFT_EYE, color) + eye(RIGHT_EYE, color)
+    return Expression(_brackets(bracket) + eyes + mouth)
 
 
 def expression(
@@ -381,42 +388,34 @@ def expression(
     """The face for a state.
 
     `tick` drives the animations (about ten a second), `level` is the voice's
-    loudness while speaking (0 to 1), `gaze` is where the eyes look when they
-    show (-1 to 1 each way, from the tilt), and `blinking` shuts them for a
-    frame.
+    loudness while speaking (0 to 1), `gaze` is where the eyes look (-1 to 1
+    each way, from the tilt), and `blinking` shuts open eyes for a frame.
     """
     look = (max(-1.0, min(1.0, gaze[0])), max(-1.0, min(1.0, gaze[1])))
     match state:
         case State.IDLE:
-            return Expression(_shades(glint=_glint(tick)) + (_smirk(),))
+            if _cool(tick):
+                return Expression(_brackets() + _shades() + _flat(TEXT, 14))
+            return _face(_shut_eye if blinking else _round_eye(look), _smile(TEXT), TEXT)
         case State.LISTENING:
-            return Expression(
-                _shades(BLUE, lowered=12)
-                + _peeking_eyes(8, BLUE, lowered=12, gaze=look, blinking=blinking)
-                + (_brow(BLUE), _flat(BLUE, 10, offset=6))
-            )
+            return _face(_shut_eye if blinking else _watching_eye(look), (), BLUE, BLUE)
         case State.THINKING:
-            return Expression(
-                _shades(VIOLET)
-                + (_brow(VIOLET, raised=14), _flat(TEXT, 8, offset=-14))
-                + _thinking_dots(tick)
-            )
+            return _face(_star_eye(tick * 9), _smile(VIOLET), VIOLET)
         case State.SPEAKING:
-            return Expression(_shades() + (_waveform(level, tick),))
+            return _face(_shut_eye if blinking else _round_eye(look), _talking(level, tick, TEXT), TEXT)
         case State.ERROR:
-            return Expression(_shades(ERROR, cracked=True) + (_zigzag(tick, ERROR),))
+            return _face(_cross_eye, _smile(ERROR), ERROR, ERROR)
         case State.LOW_BATTERY:
-            return Expression(_shades(WARN, lowered=8, tilt=-9) + (_flat(WARN, 12, offset=4),))
+            return _face(_half_eye, _flat(WARN), WARN)
         case State.SLEEPING:
-            return Expression(_shades(DIM) + (_flat(DIM, 8),) + _snores(tick))
+            expression = _face(_sleepy_eye, _smile(DIM), DIM)
+            return Expression(expression.strokes + _snores(tick))
         case State.DIZZY:
-            return Expression(_spirals(tick) + (_wobble(tick),))
+            left = _watching_eye(turn=tick * 40)(LEFT_EYE, TEXT)
+            right = _watching_eye(turn=-tick * 40)(RIGHT_EYE, TEXT)
+            return Expression(_brackets() + left + right + _wobble(tick, TEXT))
         case State.SURPRISED:
-            return Expression(
-                _shades(lowered=28)
-                + _peeking_eyes(12, lowered=28, gaze=look, blinking=blinking)
-                + (_open_mouth((8, 11), down=12),)
-            )
+            return _face(_wide_eye, _block(BRIGHT), BRIGHT)
     raise ValueError(f"no face for {state!r}")
 
 
