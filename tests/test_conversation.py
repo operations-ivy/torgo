@@ -215,3 +215,26 @@ exit 1""")
     time.sleep(0.05)
     recorder.stop()
     assert "arecord: audio open error: No such device" in caplog.text
+
+
+class FakeKeystrokes:
+    def __init__(self):
+        self.asked = []
+
+    def add(self, wav, text, seconds):
+        self.asked.append((text, seconds))
+        return b"clicked:" + wav
+
+
+def test_keystrokes_dress_the_audio_but_not_the_mouth():
+    keystrokes = FakeKeystrokes()
+    player = FakePlayer()
+    plain = talk_with([sentence("Hi.", 0.3), {"done": True}])
+    talk = Conversation(FakeRecorder(), FakeGateway([sentence("Hi.", 0.3), {"done": True}]), player, keystrokes)
+    for each in (plain[0], talk):
+        each.press()
+        each.release(1.0)
+        each.wait(5)
+    assert keystrokes.asked == [("Hi.", pytest.approx(0.3))]
+    assert player.played[0] == b"clicked:" + plain[2].played[0]
+    assert drained(talk)[0].envelope == drained(plain[0])[0].envelope

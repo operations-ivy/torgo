@@ -16,3 +16,10 @@ daemon:
   gateway_url: https://torgo.brick.nozdormu.cloud
   # The Whisplay's sound card, mic and speaker; plughw converts to 16 kHz mono.
   audio_device: plughw:CARD=whisplaysound
+  # The speech bubble's screen, a quarter turn at a time clockwise from the
+  # panel upright (0-3; Arduino_GFX's rotation). It sits on its side: 1. If
+  # its text is upside down, try 3.
+  bubble_rotation: 1
+  # Soft keystroke clicks as the bubble types each sentence, mixed under the
+  # voice: a click's peak, as a percent of full scale. 0 turns them off.
+  keystroke_volume: 8

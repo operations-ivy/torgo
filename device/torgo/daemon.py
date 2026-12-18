@@ -7,6 +7,10 @@ Ten frames a second while awake, two while asleep. Hold the button and speak;
 let go and the recording goes to the gateway, and the answer plays a sentence
 at a time (`conversation.py`). The button and the answer drive the mood
 (`mood.py`); SIGTERM or Ctrl-C turns the LED and backlight off and exits.
+
+The speech bubble (`bubble.py`) is optional. While it's connected, a finger
+on its screen is the button instead (the Whisplay's is ignored), and each
+sentence is typed out on it as it plays.
 """
 
 import logging
@@ -23,6 +27,8 @@ import yaml
 from PIL import Image
 
 from torgo import face
+from torgo.bubble import Bubble as SpeechBubble
+from torgo.keystrokes import Keystrokes
 from torgo.conversation import (
     ENVELOPE_STEP,
     Conversation,
@@ -60,6 +66,15 @@ class Talk(Protocol):
     def release(self, held_for: float) -> None: ...
 
 
+class Bubble(Protocol):
+    touches: queue.SimpleQueue[bool]
+
+    def connected(self, now: float) -> bool: ...
+    def say(self, text: str, seconds: float) -> None: ...
+    def clear(self) -> None: ...
+    def show(self, state: str, backlight: int, now: float) -> None: ...
+
+
 @dataclass(frozen=True)
 class DaemonSettings:
     whisplay_runtime: Path = Path("~/Whisplay/runtime")
@@ -69,6 +84,8 @@ class DaemonSettings:
     # The gateway on bricktop, and the Whisplay's sound card for the mic and speaker.
     gateway_url: str = "https://torgo.brick.nozdormu.cloud"
     audio_device: str = "plughw:CARD=whisplaysound"
+    bubble_rotation: int = 1
+    keystroke_volume: int = 8
 
 
 def load_settings(path: Path = face.SETTINGS_PATH) -> DaemonSettings:
@@ -87,6 +104,8 @@ def load_settings(path: Path = face.SETTINGS_PATH) -> DaemonSettings:
             asleep_backlight=int(section.get("asleep_backlight", defaults.asleep_backlight)),
             gateway_url=str(section.get("gateway_url", defaults.gateway_url)),
             audio_device=str(section.get("audio_device", defaults.audio_device)),
+            bubble_rotation=int(section.get("bubble_rotation", defaults.bubble_rotation)) % 4,
+            keystroke_volume=max(0, min(100, int(section.get("keystroke_volume", defaults.keystroke_volume)))),
         )
     except (TypeError, ValueError) as error:
         raise ValueError(f"{path}: a 'daemon' setting has the wrong type: {error}") from error
@@ -101,16 +120,20 @@ def _drain[Item](events: queue.SimpleQueue[Item]) -> Iterator[Item]:
             return
 
 
-def _hear_the_answer(talk: Talk | None, mood: Mood, now: float) -> None:
-    """Pass the answer's news to the mood."""
+def _hear_the_answer(talk: Talk | None, mood: Mood, bubble: Bubble | None, now: float) -> None:
+    """Pass the answer's news to the mood, and its words to the bubble."""
     if talk is None:
         return
     for event in _drain(talk.events):
         match event:
-            case Speaking(envelope=envelope):
+            case Speaking(text=text, envelope=envelope):
                 mood.speaking(envelope, ENVELOPE_STEP, now)
-            case Missed(envelope=envelope):
+                if bubble is not None:
+                    bubble.say(text, len(envelope) * ENVELOPE_STEP)
+            case Missed(text=text, envelope=envelope):
                 mood.missed(envelope, ENVELOPE_STEP, now)
+                if bubble is not None:
+                    bubble.say(text, len(envelope) * ENVELOPE_STEP)
             case Finished():
                 mood.finished(now)
             case Failed():
@@ -136,6 +159,7 @@ def run(
     mood: Mood,
     screen: face.Screen,
     talk: Talk | None = None,
+    bubble: Bubble | None = None,
     *,
     stopping: Callable[[], bool],
     clock: Callable[[], float] = time.monotonic,
@@ -146,12 +170,23 @@ def run(
     tick = 0
     shown: State | None = None
     pressed_at: float | None = None
+    by_touch = False  # whether the press under way came from the bubble
     while not stopping():
         started = clock()
         # The answer's news first: a press in the same frame then wins.
-        _hear_the_answer(talk, mood, started)
-        for pressed in _drain(display.button_events):
+        _hear_the_answer(talk, mood, bubble, started)
+        # Both are read every frame, so neither piles up; one of them counts.
+        buttons = list(_drain(display.button_events))
+        touches = list(_drain(bubble.touches)) if bubble is not None else []
+        touch = bubble is not None and bubble.connected(started)
+        if pressed_at is not None and by_touch != touch:
+            # The bubble came or went mid-press: that press is over.
+            pressed_at = _press(False, pressed_at, talk, mood, started)
+        for pressed in touches if touch else buttons:
+            if pressed and bubble is not None:
+                bubble.clear()  # a new question
             pressed_at = _press(pressed, pressed_at, talk, mood, started)
+            by_touch = touch
         mood.update(started)
         if mood.state is not shown:
             log.info("face: %s", mood.state.value)
@@ -162,6 +197,8 @@ def run(
         display.show(screen.draw(frame))
         display.led(mood.led())
         display.backlight(mood.backlight())
+        if bubble is not None:
+            bubble.show(mood.state.value, mood.backlight(), started)
         tick += 1
         frame_time = 1 / (ASLEEP_FPS if mood.state is State.SLEEPING else AWAKE_FPS)
         pause(max(0.0, frame_time - (clock() - started)))
@@ -183,13 +220,17 @@ def main() -> None:
         awake_backlight=settings.backlight,
         asleep_backlight=settings.asleep_backlight,
     )
+    bubble = SpeechBubble(rotation=settings.bubble_rotation)
+    keystrokes = Keystrokes(settings.keystroke_volume / 100, typing=lambda: bubble.connected(time.monotonic()))
     talk = Conversation(
-        Recorder(settings.audio_device), Gateway(settings.gateway_url), Player(settings.audio_device)
+        Recorder(settings.audio_device), Gateway(settings.gateway_url), Player(settings.audio_device), keystrokes
     )
+    bubble.start()
     log.info("torgo's face is up, asking %s", settings.gateway_url)
     try:
-        run(display, mood, face.Screen(face.load_settings()), talk, stopping=stop.is_set)
+        run(display, mood, face.Screen(face.load_settings()), talk, bubble, stopping=stop.is_set)
     finally:
+        bubble.stop()
         display.close()
         log.info("torgo's face is down")
 

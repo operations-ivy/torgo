@@ -29,7 +29,7 @@ LED = {
     State.SLEEPING: None,
     State.DIZZY: (40, 70, 120),
     State.SURPRISED: (40, 70, 120),
-    State.PUZZLED: (120, 90, 0),
+    State.PUZZLED: (40, 150, 100),  # the bubble's mint, as the face
 }
 # The states whose eyes show, so they blink.
 EYES_SHOW = {State.IDLE, State.LISTENING, State.SPEAKING, State.SURPRISED}

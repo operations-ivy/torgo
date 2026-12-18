@@ -1,0 +1,19 @@
+# How Jenkins builds the bubble (brick-cicd-config's build-torgo-bubble job
+# reads this file from the branch it builds). Versions are what Waveshare's
+# Arduino examples for the board were made with.
+arduino_cli: 1.6.1
+board_manager: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+core: esp32:esp32@3.3.10
+# ESP32C6 Dev Module, as Waveshare's examples say: USB CDC on boot, 4 MB of
+# flash, the default partitions, 160 MHz.
+fqbn: esp32:esp32:esp32c6:CDCOnBoot=cdc,FlashSize=4M,PartitionScheme=default,CPUFreq=160
+# Waveshare's libraries for the board (the screen's GFX Library for Arduino,
+# patched for the C6, the AXS5106L touch and FastIMU), from their examples
+# repository at this commit.
+waveshare:
+  repo: https://github.com/waveshareteam/ESP32-C6-Touch-LCD-1.47
+  commit: 643e6d1a0673190658bfc149c97ff8218daf2973
+  libraries: examples/arduino/libraries
+# From the Arduino library registry.
+libraries:
+  - ArduinoJson@7.4.3

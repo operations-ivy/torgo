@@ -52,6 +52,7 @@ class Speaking:
 class Missed:
     """The gateway heard nothing; its "didn't catch that" starts to play."""
 
+    text: str
     envelope: tuple[float, ...]
 
 
@@ -208,13 +209,23 @@ class Asker(Protocol):
     def ask(self, wav: bytes) -> Iterator[dict]: ...
 
 
-class Conversation:
-    """One question at a time: the button's press and release in, the face's news out on `events`."""
+class Dresser(Protocol):
+    def add(self, wav: bytes, text: str, seconds: float) -> bytes: ...
 
-    def __init__(self, recorder: Microphone, gateway: Asker, player: Speaker) -> None:
+
+class Conversation:
+    """One question at a time: the button's press and release in, the face's news out on `events`.
+
+    `keystrokes`, if given, adds to each sentence's audio before it plays
+    (`keystrokes.py`: clicks in time with the speech bubble's typing)."""
+
+    def __init__(
+        self, recorder: Microphone, gateway: Asker, player: Speaker, keystrokes: Dresser | None = None
+    ) -> None:
         self._recorder = recorder
         self._gateway = gateway
         self._player = player
+        self._keystrokes = keystrokes
         self.events: queue.SimpleQueue[Event] = queue.SimpleQueue()
         # Held while an event is sent or an answer is cut off, so that
         # nothing from a cut-off answer slips onto `events` afterwards.
@@ -256,8 +267,12 @@ class Conversation:
                 elif "say" in message:
                     wav = base64.b64decode(message["audio"])
                     loudness = envelope(wav)
+                    if self._keystrokes is not None:
+                        # Before the event goes, so the bubble's typing and the clicks
+                        # start together; the mouth follows the voice alone, measured first.
+                        wav = self._keystrokes.add(wav, message["say"], len(loudness) * ENVELOPE_STEP)
                     if message.get("missed"):
-                        event = Missed(loudness)
+                        event = Missed(message["say"], loudness)
                     else:
                         event = Speaking(message["say"], loudness)
                     self._send(event, cancelled)
