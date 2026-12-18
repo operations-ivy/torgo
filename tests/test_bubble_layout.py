@@ -1,4 +1,4 @@
-"""bubble/layout.h, the bubble's word wrap, built for the laptop and run."""
+"""The bubble's plain C++ (bubble/layout.h, touch.h, geometry.h), built for the laptop and run."""
 
 import shutil
 import subprocess
@@ -11,11 +11,12 @@ COMPILER = shutil.which("g++")
 
 
 @pytest.mark.skipif(COMPILER is None, reason="no g++ here")
-def test_the_bubble_layout(tmp_path):
-    program = tmp_path / "bubble_layout_test"
+@pytest.mark.parametrize("name", ["bubble_layout_test", "bubble_touch_test", "bubble_geometry_test"])
+def test_the_bubbles_plain_cpp(tmp_path, name):
+    program = tmp_path / name
     subprocess.run(
         [COMPILER, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(ROOT / "bubble"),
-         str(ROOT / "tests" / "bubble_layout_test.cpp"), "-o", str(program)],
+         str(ROOT / "tests" / f"{name}.cpp"), "-o", str(program)],
         check=True,
     )
     result = subprocess.run([program], capture_output=True, text=True)

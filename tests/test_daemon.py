@@ -42,7 +42,7 @@ class FakeClock:
         self.now += seconds
 
 
-def run_for(display, mood, frames, before_frame=None, talk=None):
+def run_for(display, mood, frames, before_frame=None, talk=None, bubble=None):
     clock = FakeClock()
     count = 0
 
@@ -53,7 +53,7 @@ def run_for(display, mood, frames, before_frame=None, talk=None):
         count += 1
         return count > frames
 
-    daemon.run(display, mood, face.Screen(), talk, stopping=stopping, clock=clock, pause=clock.pause)
+    daemon.run(display, mood, face.Screen(), talk, bubble, stopping=stopping, clock=clock, pause=clock.pause)
     return clock
 
 
@@ -130,6 +130,13 @@ def test_settings_load_from_yaml(tmp_path):
     assert str(settings.whisplay_runtime) == "/opt/whisplay"
     assert settings.sleep_after_minutes == 2.0
     assert settings.backlight == 80
+    assert settings.bubble_rotation == 1
+
+
+def test_the_bubbles_rotation_is_a_quarter_turn_count(tmp_path):
+    path = tmp_path / "settings.yaml"
+    path.write_text("daemon:\n  bubble_rotation: 7\n")
+    assert daemon.load_settings(path).bubble_rotation == 3
 
 
 class FakeTalk:
@@ -197,7 +204,7 @@ def test_nothing_heard_looks_puzzled():
         if count == 4:
             shown_on.button_events.put(False)
         if count == 6:
-            talk.events.put(Missed((1.0,) * 10))
+            talk.events.put(Missed("Didn't catch that.", (1.0,) * 10))
 
     run_for(display, mood, 8, script, talk=talk)
     assert mood.state is State.PUZZLED
@@ -211,3 +218,93 @@ def test_a_release_with_no_press_is_ignored():
     run_for(display, mood, 3, talk=talk)
     assert talk.releases == []
     assert mood.state is State.IDLE
+
+
+class FakeBubble:
+    def __init__(self, connected=True):
+        self.touches = queue.SimpleQueue()
+        self.is_connected = connected
+        self.said = []
+        self.clears = 0
+        self.shown = []
+
+    def connected(self, now):
+        return self.is_connected
+
+    def say(self, text, seconds):
+        self.said.append((text, seconds))
+
+    def clear(self):
+        self.clears += 1
+
+    def show(self, state, backlight, now):
+        self.shown.append((state, backlight))
+
+
+def test_with_the_bubble_a_touch_is_the_button():
+    display, talk, bubble = FakeDisplay(), FakeTalk(), FakeBubble()
+    mood = Mood(chooser=random.Random(1))
+
+    def script(count, shown_on):
+        if count == 2:
+            shown_on.button_events.put(True)  # ignored while the bubble's there
+        if count == 3:
+            bubble.touches.put(True)
+        if count == 8:
+            bubble.touches.put(False)
+
+    run_for(display, mood, frames=10, before_frame=script, talk=talk, bubble=bubble)
+    assert talk.presses == 1
+    assert talk.releases == [pytest.approx(0.5)]
+    assert bubble.clears == 1
+    assert mood.state is State.THINKING
+    assert bubble.shown[-1] == ("thinking", mood.backlight())
+
+
+def test_without_the_bubble_the_button_still_works():
+    display, talk, bubble = FakeDisplay(), FakeTalk(), FakeBubble(connected=False)
+    mood = Mood(chooser=random.Random(1))
+
+    def script(count, shown_on):
+        if count == 2:
+            bubble.touches.put(True)  # a stale touch from before it went: ignored
+            shown_on.button_events.put(True)
+        if count == 6:
+            shown_on.button_events.put(False)
+
+    run_for(display, mood, frames=8, before_frame=script, talk=talk, bubble=bubble)
+    assert (talk.presses, talk.releases) == (1, [pytest.approx(0.4)])
+    assert mood.state is State.THINKING
+
+
+def test_the_bubble_going_mid_press_ends_the_press():
+    display, talk, bubble = FakeDisplay(), FakeTalk(), FakeBubble()
+    mood = Mood(chooser=random.Random(1))
+
+    def script(count, shown_on):
+        if count == 2:
+            bubble.touches.put(True)
+        if count == 5:
+            bubble.is_connected = False  # unplugged with the finger still down
+
+    run_for(display, mood, frames=8, before_frame=script, talk=talk, bubble=bubble)
+    assert (talk.presses, talk.releases) == (1, [pytest.approx(0.3)])
+    assert mood.state is State.THINKING
+
+
+def test_each_sentence_goes_to_the_bubble():
+    display, talk, bubble = FakeDisplay(), FakeTalk(), FakeBubble()
+    mood = Mood(chooser=random.Random(1))
+
+    def script(count, shown_on):
+        if count == 1:
+            bubble.touches.put(True)
+        if count == 3:
+            bubble.touches.put(False)
+        if count == 5:
+            talk.events.put(Speaking("Paris.", (0.5,) * 12))
+        if count == 6:
+            talk.events.put(Missed("Didn't catch that.", (0.5,) * 8))
+
+    run_for(display, mood, frames=8, before_frame=script, talk=talk, bubble=bubble)
+    assert bubble.said == [("Paris.", pytest.approx(1.2)), ("Didn't catch that.", pytest.approx(0.8))]

@@ -38,15 +38,23 @@ torgo to the bubble:
 | `"clear": true` | empties the bubble (a new question) |
 | `"state": "<face state>"` | shown in the status line (`idle`, `listening`, `thinking`, ...); `thinking` turns the cursor violet |
 | `"backlight": <0-100>` | the screen's brightness |
+| `"rotation": <0-3>` | which way up the screen is, a quarter turn at a time clockwise from the panel upright. It starts at 1, landscape, since the bubble sits on its side; torgo sends `bubble_rotation` from `settings.yaml`, so a wrong guess needs no new build |
 | `"beat": <n>` | torgo's heartbeat. Any line counts: after 6 s with nothing, the status line says NO LINK |
 
 The bubble to torgo:
 
 | Field | Says |
 | --- | --- |
-| `"hello": {"firmware", "columns", "rows", "has"}` | at boot, and when asked. `columns` and `rows` are the text area in characters (17x13); `has` lists what it can do |
+| `"hello": {"firmware", "columns", "rows", "rotation", "has"}` | at boot, when asked, and after a turn. `columns` and `rows` are the text area in characters (36x5 on its side, 17x13 upright); `has` lists what it can do |
 | `"beat": <n>` | every 2 s |
+| `"touch": "down"` / `"up"` | a finger went down anywhere on the screen, or lifted |
 | `"error": "screen"` | the screen didn't start |
 
-Still to come: `touch` (a tap, a long press, a swipe), `motion` (shake,
-tilt, drop, picked up, face down) and `battery`.
+**The bubble is optional.** torgo works without it: the face, the voice and
+the Whisplay's button. When the bubble is connected (torgo has heard from it
+in the last 6 s), a finger held on its screen is the talk button instead, and
+the Whisplay's button is ignored. If the bubble goes away, the button works
+again (`device/torgo/bubble.py`).
+
+Still to come: gestures (a tap, a swipe), `motion` (shake, tilt, drop, picked
+up, face down) and `battery`.

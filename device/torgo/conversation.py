@@ -52,6 +52,7 @@ class Speaking:
 class Missed:
     """The gateway heard nothing; its "didn't catch that" starts to play."""
 
+    text: str
     envelope: tuple[float, ...]
 
 
@@ -257,7 +258,7 @@ class Conversation:
                     wav = base64.b64decode(message["audio"])
                     loudness = envelope(wav)
                     if message.get("missed"):
-                        event = Missed(loudness)
+                        event = Missed(message["say"], loudness)
                     else:
                         event = Speaking(message["say"], loudness)
                     self._send(event, cancelled)

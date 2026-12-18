@@ -9,9 +9,13 @@
 
 #include <Arduino_GFX_Library.h>
 #include <ArduinoJson.h>
+#include <Wire.h>
+#include <esp_lcd_touch_axs5106l.h>
 
+#include "geometry.h"
 #include "layout.h"
 #include "terminus_fonts.h"
+#include "touch.h"
 
 constexpr const char *FIRMWARE_VERSION = "0.1.0";
 
@@ -22,15 +26,23 @@ constexpr int8_t PIN_LCD_SCK = 1;
 constexpr int8_t PIN_LCD_MOSI = 2;
 constexpr int8_t PIN_LCD_RST = 22;
 constexpr int8_t PIN_LCD_BACKLIGHT = 23;
+constexpr int8_t PIN_I2C_SDA = 18;
+constexpr int8_t PIN_I2C_SCL = 19;
+constexpr int8_t PIN_TOUCH_RST = 20;
+constexpr int8_t PIN_TOUCH_INT = 21;
 
-constexpr int16_t WIDTH = 172;
-constexpr int16_t HEIGHT = 320;
+// The panel upright is 172x320. The bubble sits on its side on torgo, so it
+// starts a quarter turn clockwise (Arduino_GFX's rotation 1), landscape;
+// torgo can send another ("rotation", README.md) without a new build.
+constexpr int16_t PANEL_WIDTH = 172;
+constexpr int16_t PANEL_HEIGHT = 320;
+constexpr uint8_t DEFAULT_ROTATION = 1;
 
 Arduino_DataBus *bus = new Arduino_HWSPI(PIN_LCD_DC, PIN_LCD_CS, PIN_LCD_SCK, PIN_LCD_MOSI);
 // The panel is a JD9853: Waveshare drives it as an ST7789 with its own
 // register setup (lcd_reg_init), and a 34-pixel column offset.
-Arduino_GFX *gfx = new Arduino_ST7789(bus, PIN_LCD_RST, 0 /* rotation */, false /* IPS */, WIDTH, HEIGHT,
-                                      34, 0, 34, 0);
+Arduino_GFX *gfx = new Arduino_ST7789(bus, PIN_LCD_RST, 0 /* rotation */, false /* IPS */, PANEL_WIDTH,
+                                      PANEL_HEIGHT, 34, 0, 34, 0);
 
 // Black, and the theme's brightest colours (homelab-context docs/theme.md).
 constexpr uint16_t BLACK = RGB565(0x00, 0x00, 0x00);
@@ -43,30 +55,13 @@ constexpr uint16_t PINK = RGB565(0xE0, 0x7A, 0x90);
 constexpr uint16_t MINT = RGB565(0x8F, 0xD4, 0xBD);
 constexpr uint16_t DIM = RGB565(0x3A, 0x43, 0x50);
 
-// The bubble: chamfered top-left and bottom-right, a violet shadow, its tail
-// up and to the left, toward the face.
-constexpr int16_t BUBBLE_LEFT = 4;
-constexpr int16_t BUBBLE_TOP = 30;
-constexpr int16_t BUBBLE_RIGHT = 165;
-constexpr int16_t BUBBLE_BOTTOM = 286;
-constexpr int16_t CHAMFER = 12;
-constexpr int16_t SHADOW = 3;
-constexpr int16_t TAIL_TIP_X = 6;
-constexpr int16_t TAIL_TIP_Y = 4;
-constexpr int16_t TAIL_LEFT = 24;
-constexpr int16_t TAIL_RIGHT = 44;
-
-// Text inside it: Terminus 16, 8x17 cells.
-constexpr int16_t TEXT_LEFT = BUBBLE_LEFT + 10;
-constexpr int16_t TEXT_TOP = BUBBLE_TOP + 10;
+// The bubble's text: Terminus 16, 8x17 cells. Where everything goes depends
+// on the rotation (geometry.h).
 constexpr int16_t CELL_WIDTH = Terminus16Advance;
 constexpr int16_t CELL_HEIGHT = Terminus16LineHeight;
-constexpr int COLUMNS = (BUBBLE_RIGHT - BUBBLE_LEFT - 20) / CELL_WIDTH;
-constexpr int ROWS = (BUBBLE_BOTTOM - BUBBLE_TOP - 20) / CELL_HEIGHT;
-
-// The status line along the bottom.
-constexpr int16_t STATUS_TOP = 296;
-constexpr int16_t STATUS_BASELINE = 312;
+constexpr int16_t SHADOW = 3;
+uint8_t rotation = DEFAULT_ROTATION;
+bubble::Geometry shape{};
 
 constexpr uint32_t BEAT_MS = 2000;  // a heartbeat this often, both ways
 constexpr uint32_t LINK_LOST_MS = 3 * BEAT_MS;  // no word from torgo this long: say so
@@ -91,6 +86,9 @@ uint32_t lastBeat = 0;
 uint32_t beats = 0;
 String incoming;
 bool overlong = false;
+// A finger held anywhere on the screen is torgo's talk button while the
+// bubble is connected: torgo records while it's down (README.md, "Serial").
+bubble::Hold hold;
 
 // Waveshare's register setup for the JD9853 panel, as in their
 // 01_gfx_helloworld example (Apache-2.0).
@@ -196,57 +194,58 @@ struct Point {
   int16_t y;
 };
 
-// The bubble's outline, clockwise from the top-left chamfer, its tail included.
-constexpr Point OUTLINE[] = {
-  {BUBBLE_LEFT, BUBBLE_TOP + CHAMFER},
-  {BUBBLE_LEFT + CHAMFER, BUBBLE_TOP},
-  {TAIL_LEFT, BUBBLE_TOP},
-  {TAIL_TIP_X, TAIL_TIP_Y},
-  {TAIL_RIGHT, BUBBLE_TOP},
-  {BUBBLE_RIGHT, BUBBLE_TOP},
-  {BUBBLE_RIGHT, BUBBLE_BOTTOM - CHAMFER},
-  {BUBBLE_RIGHT - CHAMFER, BUBBLE_BOTTOM},
-  {BUBBLE_LEFT, BUBBLE_BOTTOM},
-};
-
 void drawOutline(int16_t offset, uint16_t color) {
-  constexpr size_t corners = sizeof(OUTLINE) / sizeof(OUTLINE[0]);
+  // Clockwise from the top-left chamfer, its tail included.
+  const Point outline[] = {
+    {shape.left, static_cast<int16_t>(shape.top + shape.chamfer)},
+    {static_cast<int16_t>(shape.left + shape.chamfer), shape.top},
+    {shape.tailLeft, shape.top},
+    {shape.tailTipX, shape.tailTipY},
+    {shape.tailRight, shape.top},
+    {shape.right, shape.top},
+    {shape.right, static_cast<int16_t>(shape.bottom - shape.chamfer)},
+    {static_cast<int16_t>(shape.right - shape.chamfer), shape.bottom},
+    {shape.left, shape.bottom},
+  };
+  constexpr size_t corners = sizeof(outline) / sizeof(outline[0]);
   for (size_t index = 0; index < corners; ++index) {
-    const Point &from = OUTLINE[index];
-    const Point &to = OUTLINE[(index + 1) % corners];
+    const Point &from = outline[index];
+    const Point &to = outline[(index + 1) % corners];
     gfx->drawLine(from.x + offset, from.y + offset, to.x + offset, to.y + offset, color);
   }
 }
 
 void drawFrame() {
   gfx->fillScreen(BLACK);
-  for (int16_t y = 1; y < HEIGHT; y += 3) {  // faint scanlines behind everything
-    gfx->drawFastHLine(0, y, WIDTH, SCANLINE);
+  for (int16_t y = 1; y < shape.height; y += 3) {  // faint scanlines behind everything
+    gfx->drawFastHLine(0, y, shape.width, SCANLINE);
   }
   drawOutline(SHADOW, VIOLET);
   // Black inside the bubble and its tail, over the scanlines and the shadow.
-  gfx->fillRect(BUBBLE_LEFT + 1, BUBBLE_TOP + 1, BUBBLE_RIGHT - BUBBLE_LEFT - 1, BUBBLE_BOTTOM - BUBBLE_TOP - 1, BLACK);
-  gfx->fillTriangle(TAIL_LEFT, BUBBLE_TOP, TAIL_TIP_X, TAIL_TIP_Y, TAIL_RIGHT, BUBBLE_TOP, BLACK);
-  gfx->fillTriangle(BUBBLE_LEFT, BUBBLE_TOP, BUBBLE_LEFT + CHAMFER, BUBBLE_TOP, BUBBLE_LEFT, BUBBLE_TOP + CHAMFER, BLACK);
-  gfx->fillTriangle(BUBBLE_RIGHT, BUBBLE_BOTTOM, BUBBLE_RIGHT - CHAMFER, BUBBLE_BOTTOM, BUBBLE_RIGHT, BUBBLE_BOTTOM - CHAMFER, BLACK);
+  gfx->fillRect(shape.left + 1, shape.top + 1, shape.right - shape.left - 1, shape.bottom - shape.top - 1, BLACK);
+  gfx->fillTriangle(shape.tailLeft, shape.top, shape.tailTipX, shape.tailTipY, shape.tailRight, shape.top, BLACK);
+  gfx->fillTriangle(shape.left, shape.top, shape.left + shape.chamfer, shape.top, shape.left,
+                    shape.top + shape.chamfer, BLACK);
+  gfx->fillTriangle(shape.right, shape.bottom, shape.right - shape.chamfer, shape.bottom, shape.right,
+                    shape.bottom - shape.chamfer, BLACK);
   drawOutline(0, CYAN);
   // Pink ticks where the chamfers start, and a HUD scale down the right.
-  gfx->fillRect(BUBBLE_LEFT - 1, BUBBLE_TOP + CHAMFER, 3, 6, PINK);
-  gfx->fillRect(BUBBLE_RIGHT - 1, BUBBLE_BOTTOM - CHAMFER - 6, 3, 6, PINK);
-  for (int16_t y = BUBBLE_TOP + 24; y < BUBBLE_BOTTOM - CHAMFER - 12; y += 12) {
-    gfx->drawFastHLine(BUBBLE_RIGHT + 2, y, (y / 12) % 4 == 0 ? 4 : 2, DIM);
+  gfx->fillRect(shape.left - 1, shape.top + shape.chamfer, 3, 6, PINK);
+  gfx->fillRect(shape.right - 1, shape.bottom - shape.chamfer - 6, 3, 6, PINK);
+  for (int16_t y = shape.top + 24; y < shape.bottom - shape.chamfer - 12; y += 12) {
+    gfx->drawFastHLine(shape.right + 2, y, (y / 12) % 4 == 0 ? 4 : 2, DIM);
   }
   gfx->setFont(&Terminus12Bold);
   gfx->setTextColor(DIM);
-  gfx->setCursor(WIDTH - 7 * Terminus12BoldAdvance - 4, 14);
+  gfx->setCursor(shape.width - 7 * Terminus12BoldAdvance - 4, 14);
   gfx->print("TRG//01");
-  gfx->drawFastHLine(0, STATUS_TOP - 3, WIDTH, VIOLET);
+  gfx->drawFastHLine(0, shape.statusTop - 3, shape.width, VIOLET);
 }
 
 void drawStatus() {
-  gfx->fillRect(0, STATUS_TOP, WIDTH, HEIGHT - STATUS_TOP, BLACK);
+  gfx->fillRect(0, shape.statusTop, shape.width, shape.height - shape.statusTop, BLACK);
   gfx->setFont(&Terminus12Bold);
-  gfx->setCursor(4, STATUS_BASELINE);
+  gfx->setCursor(4, shape.statusBaseline);
   gfx->setTextColor(VIOLET);
   gfx->print("TORGO//");
   gfx->setTextColor(ICE);
@@ -255,29 +254,29 @@ void drawStatus() {
   gfx->print(label.substring(0, 11));
   const char *link = linked ? "LINK" : "NO LINK";
   gfx->setTextColor(linked ? MINT : PINK);
-  gfx->setCursor(WIDTH - 4 - static_cast<int16_t>(strlen(link)) * Terminus12BoldAdvance, STATUS_BASELINE);
+  gfx->setCursor(shape.width - 4 - static_cast<int16_t>(strlen(link)) * Terminus12BoldAdvance, shape.statusBaseline);
   gfx->print(link);
 }
 
-int16_t cellX(int cellColumn) { return TEXT_LEFT + cellColumn * CELL_WIDTH; }
-int16_t cellY(int cellRow) { return TEXT_TOP + cellRow * CELL_HEIGHT; }
+int16_t cellX(int cellColumn) { return shape.textLeft + cellColumn * CELL_WIDTH; }
+int16_t cellY(int cellRow) { return shape.textTop + cellRow * CELL_HEIGHT; }
 
 void clearText() {
-  gfx->fillRect(TEXT_LEFT, TEXT_TOP, COLUMNS * CELL_WIDTH, ROWS * CELL_HEIGHT, BLACK);
+  gfx->fillRect(shape.textLeft, shape.textTop, shape.columns * CELL_WIDTH, shape.rows * CELL_HEIGHT, BLACK);
   row = 0;
   column = 0;
   cursorDrawn = false;
 }
 
 void eraseCursor() {
-  if (cursorDrawn && row < ROWS && column < COLUMNS) {
+  if (cursorDrawn && row < shape.rows && column < shape.columns) {
     gfx->fillRect(cellX(column), cellY(row) + 1, CELL_WIDTH, CELL_HEIGHT - 2, BLACK);
   }
   cursorDrawn = false;
 }
 
 void drawCursor(uint16_t color) {
-  if (row < ROWS && column < COLUMNS) {
+  if (row < shape.rows && column < shape.columns) {
     gfx->fillRect(cellX(column), cellY(row) + 1, CELL_WIDTH, CELL_HEIGHT - 2, color);
     cursorDrawn = true;
   }
@@ -290,7 +289,7 @@ void put(char character) {
     column = 0;
     return;
   }
-  if (row >= ROWS) {  // the page is full: a new one
+  if (row >= shape.rows) {  // the page is full: a new one
     clearText();
   }
   gfx->setFont(&Terminus16);
@@ -341,12 +340,46 @@ void sendHello() {
   JsonDocument message;
   JsonObject hello = message["hello"].to<JsonObject>();
   hello["firmware"] = FIRMWARE_VERSION;
-  hello["columns"] = COLUMNS;
-  hello["rows"] = ROWS;
+  hello["columns"] = shape.columns;
+  hello["rows"] = shape.rows;
+  hello["rotation"] = rotation;
   JsonArray has = hello["has"].to<JsonArray>();
   has.add("screen");
   has.add("backlight");
+  has.add("touch");
   send(message);
+}
+
+void sendTouch(bool down) {
+  JsonDocument message;
+  message["touch"] = down ? "down" : "up";
+  send(message);
+}
+
+// Waveshare's library sets this from the chip's interrupt and reads the chip
+// only when it's set; without it, a pass says nothing either way.
+extern bool g_touch_int_flag;
+
+void readTouch(uint32_t now) {
+  bool reported = g_touch_int_flag;
+  bsp_touch_read();
+  touch_data_t points;
+  bubble::Report report = bubble::Report::NONE;
+  if (bsp_touch_get_coordinates(&points)) {
+    report = bubble::Report::TOUCHING;
+  } else if (reported) {
+    report = bubble::Report::LIFTED;  // the chip answered: no finger
+  }
+  switch (hold.update(report, now)) {
+    case bubble::Change::DOWN:
+      sendTouch(true);
+      break;
+    case bubble::Change::UP:
+      sendTouch(false);
+      break;
+    case bubble::Change::NONE:
+      break;
+  }
 }
 
 void sendBeat() {
@@ -366,10 +399,21 @@ void startSentence(const char *text, uint32_t ms, uint32_t now) {
   if (column > 0) {
     words.insert(0, 1, ' ');
   }
-  typing.text = bubble::wrap(words, column, COLUMNS);
+  typing.text = bubble::wrap(words, column, shape.columns);
   typing.shown = 0;
   typing.started = now;
   typing.ms = ms > 0 ? ms : 1;
+}
+
+// Turn the screen and draw everything again, empty.
+void setRotation(uint8_t turned) {
+  rotation = turned % 4;
+  gfx->setRotation(rotation);
+  shape = bubble::geometryFor(gfx->width(), gfx->height(), CELL_WIDTH, CELL_HEIGHT);
+  typing = Typing();
+  drawFrame();
+  clearText();
+  drawStatus();
 }
 
 void handle(const String &line, uint32_t now) {
@@ -380,6 +424,10 @@ void handle(const String &line, uint32_t now) {
   lastHeard = now;
   if (message["hello"].is<bool>()) {
     sendHello();
+  }
+  if (message["rotation"].is<int>() && message["rotation"].as<int>() != rotation) {
+    setRotation(static_cast<uint8_t>(message["rotation"].as<int>()));
+    sendHello();  // its columns and rows have changed
   }
   if (message["clear"].is<bool>()) {
     typing = Typing();
@@ -429,10 +477,12 @@ void setup() {
     Serial.println("{\"error\":\"screen\"}");
   }
   lcd_reg_init();
-  gfx->setRotation(0);
   ledcAttach(PIN_LCD_BACKLIGHT, 5000, 10);
-  drawFrame();
-  drawStatus();
+  // Where on the screen a finger is doesn't matter (anywhere is the talk
+  // button), so the touch layer stays upright whatever the rotation.
+  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+  bsp_touch_init(&Wire, PIN_TOUCH_RST, PIN_TOUCH_INT, 0, PANEL_WIDTH, PANEL_HEIGHT);
+  setRotation(DEFAULT_ROTATION);
   setBacklight(100);
   incoming.reserve(256);
   sendHello();
@@ -441,6 +491,7 @@ void setup() {
 void loop() {
   uint32_t now = millis();
   readSerial(now);
+  readTouch(now);
   type(now);
   blink(now);
   bool heard = lastHeard != 0 && now - lastHeard < LINK_LOST_MS;
