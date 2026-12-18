@@ -22,4 +22,4 @@ daemon:
   bubble_rotation: 1
   # Soft keystroke clicks as the bubble types each sentence, mixed under the
   # voice: a click's peak, as a percent of full scale. 0 turns them off.
-  keystroke_volume: 4
+  keystroke_volume: 6

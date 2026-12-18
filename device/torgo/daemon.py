@@ -85,7 +85,7 @@ class DaemonSettings:
     gateway_url: str = "https://torgo.brick.nozdormu.cloud"
     audio_device: str = "plughw:CARD=whisplaysound"
     bubble_rotation: int = 1
-    keystroke_volume: int = 4
+    keystroke_volume: int = 6
 
 
 def load_settings(path: Path = face.SETTINGS_PATH) -> DaemonSettings:
