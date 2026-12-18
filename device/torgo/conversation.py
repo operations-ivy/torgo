@@ -117,6 +117,7 @@ class Recorder:
         self._process = subprocess.Popen(
             ["arecord", "-q", "-D", self._device, "-f", "S16_LE", "-r", str(SAMPLE_RATE), "-c", "1", "-t", "raw"],
             stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
         )
         # Read as it records: a pipe holds about two seconds before arecord stalls.
         self._reader = threading.Thread(target=self._read, args=(self._process,), daemon=True)
@@ -126,10 +127,15 @@ class Recorder:
         """Stop recording; the recording as a WAV."""
         if not self._process:
             return as_wav(b"")
+        # Stopping arecord mid-read makes it complain ("Interrupted system
+        # call"): that's us, not news. If it had already quit, it's real.
+        quit_early = self._process.poll() is not None
         self._process.terminate()
         self._process.wait()
         if self._reader:
             self._reader.join()
+        if quit_early and self._process.stderr and (complaint := self._process.stderr.read().strip()):
+            log.warning("arecord: %s", complaint.decode(errors="replace"))
         self._process = None
         self._reader = None
         return as_wav(self._pcm)
