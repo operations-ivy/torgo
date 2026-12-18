@@ -1,4 +1,4 @@
-Terminus (TTF) 4.46.0 (Medium) and 4.49.3 (Bold), as bitmaps in terminus_fonts.h (tools/terminus_gfxfont.py).
+Terminus (TTF) 4.46.0 (Medium), as bitmaps in terminus_fonts.h (tools/terminus_gfxfont.py).
 Copyright (C) 2016, 2020 Dimitar Toshkov Zhekov; Copyright (C) 2017, 2023 Tilman Blumenbach
 
 Copyright (c) <dates>, <Copyright Holder> (<URL|email>),
