@@ -5,7 +5,8 @@ import pytest
 from torgo import face
 from torgo.face import State
 
-TICKS = range(70)  # past GLINT_EVERY, so the idle glint is covered
+# The first few seconds, and idle's shades at the end of each minute.
+TICKS = [*range(40), *range(face.COOL_EVERY - face.COOL_FOR - 2, face.COOL_EVERY + 2)]
 GAZES = list(itertools.product((-1.0, 0.0, 1.0), repeat=2))
 LEVELS = (0.0, 0.5, 1.0)
 
@@ -51,31 +52,58 @@ def test_the_states_look_different():
     assert len(set(looks.values())) == len(State)
 
 
-def height_of(stroke):
-    _, top, _, bottom = stroke.box()
-    return bottom - top
+def height_of(strokes):
+    boxes = [stroke.box() for stroke in strokes]
+    return max(box.bottom for box in boxes) - min(box.top for box in boxes)
 
 
-def test_speaking_the_waveform_grows_with_the_voice():
-    quiet = face.expression(State.SPEAKING, tick=2, level=0.0).strokes[-1]
-    loud = face.expression(State.SPEAKING, tick=2, level=1.0).strokes[-1]
-    assert height_of(quiet) < height_of(loud)
+def test_speaking_the_mouth_opens_with_the_voice():
+    quiet = face.expression(State.SPEAKING, tick=2, level=0.0).strokes
+    loud = face.expression(State.SPEAKING, tick=2, level=1.0).strokes
+    # The strokes that change with the voice are the mouth's.
+    quiet_mouth = [stroke for stroke in quiet if stroke not in loud]
+    loud_mouth = [stroke for stroke in loud if stroke not in quiet]
+    assert quiet_mouth
+    assert height_of(quiet_mouth) < height_of(loud_mouth)
 
 
-def test_the_idle_glint_comes_and_goes():
-    counts = {len(face.expression(State.IDLE, tick).strokes) for tick in TICKS}
-    assert len(counts) == 2
+def test_idle_puts_its_shades_on_now_and_then():
+    plain = face.expression(State.IDLE, tick=0)
+    shaded = sum(face.expression(State.IDLE, tick) != plain for tick in range(face.COOL_EVERY))
+    assert shaded == face.COOL_FOR
 
 
-def test_the_spirals_turn():
-    frames = {face.expression(State.DIZZY, tick).strokes for tick in range(10)}
-    assert len(frames) == 10
+def test_dizzy_eyes_spin():
+    frames = {face.expression(State.DIZZY, tick).strokes for tick in range(9)}
+    assert len(frames) == 9
 
 
-def test_the_lenses_stay_darker_than_the_background():
-    image = face.render(face.expression(State.IDLE))
+def test_thinking_eyes_turn():
+    frames = {face.expression(State.THINKING, tick).strokes for tick in range(5)}
+    assert len(frames) == 5
+
+
+def test_a_blink_shuts_the_eyes():
+    assert face.expression(State.IDLE, blinking=True) != face.expression(State.IDLE)
+
+
+def test_the_eyes_follow_the_gaze_when_listening():
+    left = face.expression(State.LISTENING, gaze=(-1.0, 0.0))
+    right = face.expression(State.LISTENING, gaze=(1.0, 0.0))
+    assert left != right
+
+
+def test_the_face_fills_the_screen():
+    boxes = [stroke.box() for stroke in face.expression(State.IDLE).strokes]
+    width = max(box.right for box in boxes) - min(box.left for box in boxes)
+    assert width > 0.85 * face.WIDTH
+    assert height_of(face.expression(State.IDLE).strokes) > 0.45 * face.HEIGHT
+
+
+def test_the_shades_stay_darker_than_the_background():
+    image = face.render(face.expression(State.IDLE, tick=face.COOL_EVERY - 1))
     lens_centre = tuple(round(value) for value in face.LEFT_EYE)
-    background = image.getpixel((5, face.HEIGHT // 2))
+    background = image.getpixel((5, face.HEIGHT - 5))
     assert sum(image.getpixel(lens_centre)) < sum(background) + 30
 
 
