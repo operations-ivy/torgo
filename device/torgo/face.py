@@ -15,8 +15,7 @@ the answer goes to the ESP32's speech bubble.
 
 `expression()` turns torgo's state (plus the animation tick, the voice's
 loudness and where it's looking) into strokes, in pixels; `Screen.draw()`
-renders them. Everything stays out of the lower-right corner the ESP32 board
-covers (`keep_clear` in settings.yaml).
+renders them.
 """
 
 import enum
@@ -52,8 +51,7 @@ ERROR = "#c25f73"
 # The beam switched off: a line drawn in it cuts a gap in a lit shape.
 UNLIT = "black"
 
-# The face's layout, in pixels: a ( ) frame across nearly the whole width,
-# kept above the corner the ESP32 covers.
+# The face's layout, in pixels: a ( ) frame across nearly the whole width.
 FACE_CENTRE = (120.0, 112.0)
 BRACKET_RADII = (106.0, 118.0)
 BRACKET_SWEEP = 34.0  # degrees each way from the middle
@@ -79,14 +77,6 @@ class Box(NamedTuple):
     top: float
     right: float
     bottom: float
-
-    def overlaps(self, other: "Box") -> bool:
-        return (
-            self.left < other.right
-            and other.left < self.right
-            and self.top < other.bottom
-            and other.top < self.bottom
-        )
 
 
 class State(enum.StrEnum):
@@ -134,7 +124,6 @@ class Expression:
 
 @dataclass(frozen=True)
 class FaceSettings:
-    keep_clear: Box = Box(160, 200, 240, 280)
     glow: bool = True
     afterglow: bool = True
 
@@ -144,11 +133,7 @@ def load_settings(path: Path = SETTINGS_PATH) -> FaceSettings:
     if not isinstance(section, dict):
         raise ValueError(f"{path}: 'face' must be a mapping")
     defaults = FaceSettings()
-    keep_clear = section.get("keep_clear", defaults.keep_clear)
-    if len(keep_clear) != 4:
-        raise ValueError(f"{path}: keep_clear is [left, top, right, bottom]")
     return FaceSettings(
-        keep_clear=Box(*keep_clear),
         glow=bool(section.get("glow", defaults.glow)),
         afterglow=bool(section.get("afterglow", defaults.afterglow)),
     )
@@ -450,7 +435,6 @@ def _vignette() -> Image.Image:
     gradient = Image.radial_gradient("L").resize((WIDTH, HEIGHT))
     shade = gradient.point(lambda value: round(255 - max(0, value - 150) * 0.7))
     return Image.merge("RGB", (shade, shade, shade))
-
 
 
 def _on_grid(points: Iterable[Point]) -> list[Point]:
