@@ -47,7 +47,11 @@ ERROR = "#c25f73"
 # The face's layout, in pixels.
 LEFT_EYE = (84.0, 112.0)
 RIGHT_EYE = (152.0, 112.0)
-LENS_RADII = (27.0, 17.0)
+# Half the lenses' width and height: near square.
+LENS_RADII = (25.0, 21.0)
+# How square the lenses are: 2 is an oval; higher squares the corners up and
+# leaves the sides bowed out only slightly.
+LENS_SQUARENESS = 6.0
 MOUTH = (118.0, 186.0)
 MOUTH_HALF_WIDTH = 34.0
 # Ticks between glints across the shades while idle (at about 10 frames a second).
@@ -151,6 +155,24 @@ def _arc(
     return tuple(points)
 
 
+def _squircle(centre: Point, radii: tuple[float, float], steps: int = 48) -> tuple[Point, ...]:
+    """A superellipse: a square whose sides bow out slightly, its corners rounded."""
+    centre_x, centre_y = centre
+    radius_x, radius_y = radii
+    power = 2 / LENS_SQUARENESS
+    points = []
+    for step in range(steps):
+        angle = 2 * math.pi * step / steps
+        cosine, sine = math.cos(angle), math.sin(angle)
+        points.append(
+            (
+                centre_x + radius_x * math.copysign(abs(cosine) ** power, cosine),
+                centre_y + radius_y * math.copysign(abs(sine) ** power, sine),
+            )
+        )
+    return tuple(points)
+
+
 def _rotate(points: Iterable[Point], centre: Point, degrees: float) -> tuple[Point, ...]:
     centre_x, centre_y = centre
     turn = math.radians(degrees)
@@ -179,10 +201,10 @@ def _shades(
     glint: float | None = None,
     cracked: bool = False,
 ) -> tuple[Stroke, ...]:
-    """Two dark oval lenses and a bridge; `glint` (0 to 1) sweeps a shine across."""
+    """Two dark, near-square lenses and a bridge; `glint` (0 to 1) sweeps a shine across."""
     strokes = []
     for eye_x, eye_y in (LEFT_EYE, RIGHT_EYE):
-        lens = _arc((eye_x, eye_y + lowered), LENS_RADII, steps=28)
+        lens = _squircle((eye_x, eye_y + lowered), LENS_RADII)
         strokes.append(Stroke(lens, color, closed=True, fill=GLASS))
     left_x, right_x = LEFT_EYE[0], RIGHT_EYE[0]
     middle_x = (left_x + right_x) / 2
