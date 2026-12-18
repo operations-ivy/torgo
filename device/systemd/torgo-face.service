@@ -1,0 +1,14 @@
+[Unit]
+Description=torgo's face on the Whisplay (torgo.daemon)
+After=multi-user.target sound.target
+
+[Service]
+Type=simple
+User=zaphod
+WorkingDirectory=/home/zaphod/torgo/device
+ExecStart=/usr/bin/python3 -m torgo.daemon
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
