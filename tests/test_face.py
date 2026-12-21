@@ -1,3 +1,5 @@
+import dataclasses
+
 import pytest
 from PIL import ImageChops
 
@@ -134,12 +136,15 @@ def test_screen_caches_frames_without_afterglow():
 def test_screen_cache_keys_on_whole_pixel_offsets():
     screen = face.Screen(face.FaceSettings(afterglow=False))
     frame = face.expression(State.IDLE, 3)
-    nudged = face.Expression(frame.grid, frame.accent, round(frame.bob) + 0.2, frame.sway, frame.brightness, frame.glyphs)
+    nudged = dataclasses.replace(frame, bob=round(frame.bob) + 0.2)
     assert screen.draw(nudged) is screen.draw(frame)
 
 
 def test_screen_cache_is_bounded():
     screen = face.Screen(face.FaceSettings(afterglow=False))
-    for tick in range(face.Screen.CACHE_FRAMES + 40):
-        screen.draw(face.Expression(face.expression(State.IDLE).grid, sway=tick))
-    assert len(screen._finished) == face.Screen.CACHE_FRAMES
+    base = face.expression(State.IDLE)
+    first = screen.draw(base)
+    # Each sway is a different frame to the cache: enough of them push the first out.
+    for sway in range(1, face.Screen.CACHE_FRAMES + 1):
+        screen.draw(dataclasses.replace(base, sway=sway))
+    assert screen.draw(base) is not first

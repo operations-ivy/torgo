@@ -54,6 +54,10 @@ HEAD_TOP = (HEIGHT - HEAD_HEIGHT) // 2
 # tearing sync on the panel each of those can show a tear.
 BOB_PIXELS = 3.0
 BOB_TICKS = 50
+# Asleep, the head sinks a little and drifts on its own slow, shallow bob.
+SLEEP_BOB_PIXELS = 3.0
+SLEEP_BOB_TICKS = 50
+SLEEP_SINK = 3.0
 
 # The palette. The background is torgo's Retro-CRT tint (homelab-context
 # docs/theme.md), matching the ESP32 bubble; on it sit Data's colours: pale
@@ -338,7 +342,7 @@ def expression(
             return Expression(
                 _freeze(grid),
                 DIM,
-                bob=_bob(tick, pixels=3.0, ticks=50) + 3.0,
+                bob=_bob(tick, pixels=SLEEP_BOB_PIXELS, ticks=SLEEP_BOB_TICKS) + SLEEP_SINK,
                 brightness=0.6,
                 glyphs=_snooze(tick),
             )
@@ -394,7 +398,8 @@ def _head_image(grid: tuple[str, ...], accent: str, brightness: float) -> Image.
 @functools.cache
 def _rgb(color: str) -> tuple[int, int, int]:
     value = color.lstrip("#")
-    return tuple(int(value[index : index + 2], 16) for index in (0, 2, 4))  # type: ignore[return-value]
+    red, green, blue = (int(value[index : index + 2], 16) for index in (0, 2, 4))
+    return red, green, blue
 
 
 def _stamp_glyph(canvas: Image.Image, glyph: Glyph) -> None:
@@ -402,7 +407,7 @@ def _stamp_glyph(canvas: Image.Image, glyph: Glyph) -> None:
     red, green, blue = _rgb(glyph.color)
     for row_index, row in enumerate(glyph.rows):
         for column_index, char in enumerate(row):
-            if char == " " or char == ".":
+            if char in " .":
                 continue
             left = glyph.left + column_index * glyph.cell
             top = glyph.top + row_index * glyph.cell

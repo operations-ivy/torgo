@@ -46,14 +46,16 @@ class Whisplay:
     def show(self, image: Image.Image) -> None:
         """Send only what changed since the last frame, and nothing if nothing
         did: the panel has no tearing sync, so the shorter the write the less
-        of a tear shows.
+        of a tear shows. Frames are read only once shown (the face caches
+        them), so the last one is kept as is, not copied.
         """
         box = changed_box(self._shown, image)
         self._shown = image
         if box is None:
             return
         left, top, right, bottom = box
-        self._board.draw_image(left, top, right - left, bottom - top, self._to_rgb565(image.crop(box)))
+        pixels = self._to_rgb565(image.crop(box))
+        self._board.draw_image(left, top, right - left, bottom - top, pixels)
 
     def led(self, color: Color | None) -> None:
         """Set the RGB LED; None turns it off."""
