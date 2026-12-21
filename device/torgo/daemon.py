@@ -44,6 +44,7 @@ from torgo.conversation import (
 from torgo.face import State
 from torgo.mood import Mood
 from torgo.battery import Battery, Reading
+from torgo.metrics import Textfile
 from torgo.power import PowerMenu
 
 log = logging.getLogger("torgo")
@@ -166,6 +167,7 @@ def run(
     bubble: Bubble | None = None,
     power: PowerMenu | None = None,
     battery: Battery | None = None,
+    textfile: Textfile | None = None,
     *,
     stopping: Callable[[], bool],
     clock: Callable[[], float] = time.monotonic,
@@ -213,6 +215,8 @@ def run(
         display.backlight(mood.backlight())
         if bubble is not None:
             bubble.show(mood.state.value, mood.backlight(), started, battery.reading if battery else None)
+        if textfile is not None:
+            textfile.update(mood.state, mood.backlight(), touch, started)
         tick += 1
         frame_time = 1 / (ASLEEP_FPS if mood.state is State.SLEEPING else AWAKE_FPS)
         pause(max(0.0, frame_time - (clock() - started)))
@@ -245,7 +249,17 @@ def main() -> None:
     bubble.start()
     log.info("torgo's face is up, asking %s", settings.gateway_url)
     try:
-        run(display, mood, face.Screen(face.load_settings()), talk, bubble, power, battery, stopping=stop.is_set)
+        run(
+            display,
+            mood,
+            face.Screen(face.load_settings()),
+            talk,
+            bubble,
+            power,
+            battery,
+            Textfile(),
+            stopping=stop.is_set,
+        )
     finally:
         battery.stop()
         bubble.stop()
