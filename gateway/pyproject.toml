@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "torgo-gateway"
-version = "0.1.3"
+version = "0.1.4"
 description = "torgo's gateway on bricktop: speech to text (faster-whisper), the answer (claude -p, Haiku, no tools) and text to speech (Piper), sentence by sentence"
 authors = ["Patrick White <whitep@alumni.vcu.edu>"]
 package-mode = false

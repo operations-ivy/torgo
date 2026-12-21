@@ -51,7 +51,7 @@ spec:
         - name: WHISPER_MODEL
           value: small.en
         - name: VOICE
-          value: en_US-danny-low
+          value: en_GB-cori-high
         - name: CLAUDE_MODEL
           value: haiku
         - name: OTEL_EXPORTER_OTLP_ENDPOINT

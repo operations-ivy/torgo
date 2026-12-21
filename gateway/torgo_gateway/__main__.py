@@ -5,7 +5,7 @@ Settings come from the environment:
   MODEL_DIR       where Whisper's model and Piper's voice are kept (default /models)
   DATA_DIR        where the context from the web page is kept (default /data)
   WHISPER_MODEL   (default small.en)
-  VOICE           Piper's voice (default en_US-danny-low)
+  VOICE           Piper's voice (default en_GB-cori-high)
   CLAUDE_MODEL    (default haiku)
   PORT            (default 8080)
   TORGO_LOG_EXCHANGES  "true" logs every question and answer (off by default;
@@ -36,7 +36,7 @@ def _log_exchange(**fields: object) -> None:
 
 def main() -> None:
     model_dir = Path(os.environ.get("MODEL_DIR", "/models"))
-    voice_name = os.environ.get("VOICE", "en_US-danny-low")
+    voice_name = os.environ.get("VOICE", "en_GB-cori-high")
     voices_dir = model_dir / "voices"
     ensure_voice(voices_dir, voice_name)
     ears = Ears(str(model_dir / "whisper"), os.environ.get("WHISPER_MODEL", "small.en"))
