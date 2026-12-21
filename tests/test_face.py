@@ -1,32 +1,29 @@
-import itertools
-
 import pytest
+from PIL import ImageChops
 
 from torgo import face
 from torgo.face import State
 
-# The first few seconds, and idle's shades at the end of each minute.
-TICKS = [*range(40), *range(face.COOL_EVERY - face.COOL_FOR - 2, face.COOL_EVERY + 2)]
-GAZES = list(itertools.product((-1.0, 0.0, 1.0), repeat=2))
-LEVELS = (0.0, 0.5, 1.0)
+
+def blank_screen():
+    """A frame with no head: the background and vignette on their own."""
+    return face.render(face.Expression())
 
 
-def expressions_of(state):
-    return [
-        face.expression(state, tick, level=level, gaze=gaze, blinking=blinking)
-        for tick, gaze, level, blinking in itertools.product(
-            TICKS, GAZES, LEVELS, (False, True)
-        )
-    ]
+def lit_box(image):
+    """The box around everything the head and its glow add to the background."""
+    return ImageChops.difference(image, blank_screen()).getbbox()
+
+
+def mouth_cells(expression):
+    return sum(row.count("M") for row in expression.grid)
 
 
 @pytest.mark.parametrize("state", list(State))
-def test_every_stroke_is_on_the_screen(state):
-    for expression in expressions_of(state):
-        for stroke in expression.strokes:
-            left, top, right, bottom = stroke.box()
-            assert 0 <= left and right <= face.WIDTH, stroke
-            assert 0 <= top and bottom <= face.HEIGHT, stroke
+def test_every_state_has_a_full_size_grid(state):
+    grid = face.expression(state, tick=1, level=0.5).grid
+    assert len(grid) == face.GRID_ROWS
+    assert all(len(row) == face.GRID_COLUMNS for row in grid)
 
 
 @pytest.mark.parametrize("state", list(State))
@@ -38,41 +35,32 @@ def test_every_state_renders_at_the_screens_size(state):
 
 def test_the_states_look_different():
     looks = {
-        state: face.render(face.expression(state, tick=1, level=0.5)).tobytes()
+        state: face.render(face.expression(state, tick=3, level=0.5)).tobytes()
         for state in State
     }
     assert len(set(looks.values())) == len(State)
 
 
-def height_of(strokes):
-    boxes = [stroke.box() for stroke in strokes]
-    return max(box.bottom for box in boxes) - min(box.top for box in boxes)
+def test_the_head_fills_the_screen():
+    # The floating head takes up the majority of the screen (the user, 2026-12-20).
+    left, top, right, bottom = lit_box(face.render(face.expression(State.IDLE, tick=0)))
+    assert right - left > 0.72 * face.WIDTH
+    assert bottom - top > 0.70 * face.HEIGHT
+
+
+def test_the_head_bobs_gently():
+    bobs = [face.expression(State.IDLE, tick).bob for tick in range(face.BOB_TICKS)]
+    assert min(bobs) < 0 < max(bobs)  # it floats up and settles
+    assert max(abs(bob) for bob in bobs) <= face.BOB_PIXELS + 1e-9
 
 
 def test_speaking_the_mouth_opens_with_the_voice():
-    quiet = face.expression(State.SPEAKING, tick=2, level=0.0).strokes
-    loud = face.expression(State.SPEAKING, tick=2, level=1.0).strokes
-    # The strokes that change with the voice are the mouth's.
-    quiet_mouth = [stroke for stroke in quiet if stroke not in loud]
-    loud_mouth = [stroke for stroke in loud if stroke not in quiet]
-    assert quiet_mouth
-    assert height_of(quiet_mouth) < height_of(loud_mouth)
-
-
-def test_idle_puts_its_shades_on_now_and_then():
-    plain = face.expression(State.IDLE, tick=0)
-    shaded = sum(face.expression(State.IDLE, tick) != plain for tick in range(face.COOL_EVERY))
-    assert shaded == face.COOL_FOR
-
-
-def test_dizzy_eyes_spin():
-    frames = {face.expression(State.DIZZY, tick).strokes for tick in range(9)}
-    assert len(frames) == 9
-
-
-def test_thinking_eyes_turn():
-    frames = {face.expression(State.THINKING, tick).strokes for tick in range(5)}
-    assert len(frames) == 5
+    quiet = face.expression(State.SPEAKING, tick=2, level=0.0)
+    loud = face.expression(State.SPEAKING, tick=2, level=1.0)
+    assert mouth_cells(loud) > mouth_cells(quiet)
+    quiet_image = face.render(quiet).tobytes()
+    loud_image = face.render(loud).tobytes()
+    assert quiet_image != loud_image
 
 
 def test_a_blink_shuts_the_eyes():
@@ -82,21 +70,31 @@ def test_a_blink_shuts_the_eyes():
 def test_the_eyes_follow_the_gaze_when_listening():
     left = face.expression(State.LISTENING, gaze=(-1.0, 0.0))
     right = face.expression(State.LISTENING, gaze=(1.0, 0.0))
-    assert left != right
+    assert left.grid != right.grid
 
 
-def test_the_face_fills_the_screen():
-    boxes = [stroke.box() for stroke in face.expression(State.IDLE).strokes]
-    width = max(box.right for box in boxes) - min(box.left for box in boxes)
-    assert width > 0.85 * face.WIDTH
-    assert height_of(face.expression(State.IDLE).strokes) > 0.45 * face.HEIGHT
+def test_dizzy_rolls_the_eyes_and_sways():
+    sways = [face.expression(State.DIZZY, tick).sway for tick in range(16)]
+    assert min(sways) < 0 < max(sways)  # it sways both ways
+    assert len({round(sway, 3) for sway in sways}) >= 6
 
 
-def test_the_shades_stay_darker_than_the_background():
-    image = face.render(face.expression(State.IDLE, tick=face.COOL_EVERY - 1))
-    lens_centre = tuple(round(value) for value in face.LEFT_EYE)
-    background = image.getpixel((5, face.HEIGHT - 5))
-    assert sum(image.getpixel(lens_centre)) < sum(background) + 30
+def test_thinking_scans_the_eyes():
+    grids = {face.expression(State.THINKING, tick).grid for tick in range(16)}
+    assert len(grids) >= 3  # the pupils move to several places as it thinks
+
+
+def test_sleeping_drifts_a_z():
+    assert face.expression(State.SLEEPING, tick=4).glyphs
+    assert (
+        face.expression(State.SLEEPING, tick=4).glyphs
+        != face.expression(State.SLEEPING, tick=10).glyphs
+    )
+
+
+def test_low_battery_and_sleep_are_dim():
+    assert face.expression(State.LOW_BATTERY, tick=1).brightness < 1.0
+    assert face.expression(State.SLEEPING, tick=1).brightness < 1.0
 
 
 def test_afterglow_leaves_a_fading_trace():
@@ -109,7 +107,19 @@ def test_afterglow_leaves_a_fading_trace():
     assert with_glow.draw(blank).tobytes() != without.draw(blank).tobytes()
 
 
+def test_the_background_shows_through_behind_the_head():
+    image = face.render(face.expression(State.IDLE, tick=0))
+    corner = image.getpixel((4, face.HEIGHT - 4))
+    # The corner is background, dimmed by the vignette: dark, not black, not lit.
+    assert sum(corner) < 120
+
+
 def test_settings_load_from_yaml(tmp_path):
     path = tmp_path / "settings.yaml"
     path.write_text("face:\n  glow: false\n  afterglow: false\n")
     assert face.load_settings(path) == face.FaceSettings(glow=False, afterglow=False)
+
+
+def test_an_unknown_state_is_refused():
+    with pytest.raises(ValueError):
+        face.expression("grumpy")  # type: ignore[arg-type]
