@@ -1,6 +1,9 @@
 """torgo.metrics: torgo-face's state as a textfile for node-exporter."""
 
+import os
 from pathlib import Path
+
+import pytest
 
 from torgo.face import State
 from torgo.metrics import Textfile, render
@@ -41,6 +44,7 @@ def test_no_directory_no_file(tmp_path: Path):
     assert not (tmp_path / "missing").exists()
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes to a read-only directory anyway")
 def test_an_unwritable_directory_is_given_up_on(tmp_path: Path):
     folder = tmp_path / "textfile"
     folder.mkdir()

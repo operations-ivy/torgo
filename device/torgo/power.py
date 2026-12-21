@@ -39,10 +39,10 @@ def systemctl(action: Action) -> None:
 class PowerMenu:
     show: Callable[[list[str]], None]  # the bubble's menu: its items, or [] to close it
     act: Callable[[Action], None] = systemctl
-    _downs: list[float] = field(default_factory=list)  # recent taps' touch-down times
-    _down_at: float | None = None
-    _open_since: float | None = None
-    _asking: Action | None = None
+    _downs: list[float] = field(default_factory=list, init=False)  # recent taps' touch-down times
+    _down_at: float | None = field(default=None, init=False)
+    _open_since: float | None = field(default=None, init=False)
+    _asking: Action | None = field(default=None, init=False)
     done: Action | None = None  # what it did: torgo is going down
 
     @property
@@ -58,8 +58,9 @@ class PowerMenu:
             self._down_at = None
             self._downs.clear()  # a hold breaks the run
             return False
-        self._downs = [*(tapped for tapped in self._downs if self._down_at - tapped <= TAPS_WITHIN), self._down_at]
-        self._down_at = None
+        tapped_at, self._down_at = self._down_at, None
+        self._downs = [earlier for earlier in self._downs if tapped_at - earlier <= TAPS_WITHIN]
+        self._downs.append(tapped_at)
         if len(self._downs) < TAPS:
             return False
         self._downs.clear()
@@ -88,7 +89,7 @@ class PowerMenu:
 
     def tick(self, now: float) -> None:
         """Close the menu once it has sat untouched long enough."""
-        if self.open and self.done is None and now - self._open_since >= IDLE_CLOSES:
+        if self._open_since is not None and self.done is None and now - self._open_since >= IDLE_CLOSES:
             self.close()
 
     def close(self) -> None:

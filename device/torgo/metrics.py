@@ -35,6 +35,8 @@ def render(state: State, backlight: int, bubble: bool) -> str:
 
 
 class Textfile:
+    """torgo.prom: rewritten on a change and every `every` seconds; after one failed write, left alone."""
+
     def __init__(self, path: Path = TEXTFILE, every: float = EVERY) -> None:
         self.path = path
         self.every = every

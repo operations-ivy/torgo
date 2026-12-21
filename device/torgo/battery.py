@@ -64,6 +64,9 @@ class Battery:
         while not self._stopping.is_set():
             reading = self._reader()
             if (reading is None) != (self.reading is None):
-                log.info("battery: %s", f"{reading.percent}%" if reading else "the PiSugar isn't answering")
+                if reading is not None:
+                    log.info("battery: %d%%", reading.percent)
+                else:
+                    log.warning("battery: the PiSugar isn't answering")
             self.reading = reading
             self._stopping.wait(self._every)

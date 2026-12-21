@@ -195,9 +195,11 @@ def run(
         if pressed_at is not None and by_touch != touch:
             # The bubble came or went mid-press: that press is over.
             pressed_at = _press(False, pressed_at, talk, mood, started)
+        # Menu picks count only while the menu is up: any others are dropped.
+        picks = list(_drain(bubble.choices)) if bubble is not None else []
         if power is not None and power.open:
             # The menu has the bubble's touches; the Whisplay's button still talks.
-            for item in _drain(bubble.choices):
+            for item in picks:
                 power.choose(item, started)
             power.tick(started)
             touches = []
@@ -219,7 +221,7 @@ def run(
         display.led(mood.led())
         display.backlight(mood.backlight())
         if bubble is not None:
-            bubble.show(mood.state.value, mood.backlight(), started, battery.reading if battery else None)
+            bubble.show(mood.state.value, mood.backlight(), started, battery.reading if battery is not None else None)
         if textfile is not None:
             textfile.update(mood.state, mood.backlight(), touch, started)
         tick += 1

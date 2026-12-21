@@ -35,6 +35,6 @@ def test_the_poller_keeps_the_last_reading():
 
     poller = Battery(reader, every=60)
     poller.start()
-    asked.wait(2)
-    poller.stop()
+    assert asked.wait(2)
+    poller.stop()  # joins the thread, so the reading is in
     assert poller.reading == Reading(77, False)
