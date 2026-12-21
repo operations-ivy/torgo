@@ -24,7 +24,7 @@ constexpr int16_t MARGIN = 6;
 
 // The battery gauge: a thin column of segments down the right edge, with a
 // gap before the text.
-constexpr int16_t GAUGE_WIDTH = 6;
+constexpr int16_t GAUGE_WIDTH = 4;
 constexpr int16_t GAUGE_GAP = 4;
 constexpr int GAUGE_SEGMENTS = 5;
 

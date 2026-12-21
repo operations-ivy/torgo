@@ -20,7 +20,7 @@
 #include "terminus_fonts.h"
 #include "touch.h"
 
-constexpr const char *FIRMWARE_VERSION = "0.4.0";
+constexpr const char *FIRMWARE_VERSION = "0.4.1";
 
 // The board's wiring, from Waveshare's examples.
 constexpr int8_t PIN_LCD_DC = 15;
@@ -62,8 +62,9 @@ constexpr uint16_t COLOR_HALO_FAR = RGB565(0x14, 0x2C, 0x35);
 // face's sleeping grey, #3A4350).
 constexpr uint16_t COLOR_ASLEEP = RGB565(0x1C, 0x21, 0x28);
 constexpr int16_t HALO_REACH = 2;
-// The battery gauge: low is the face's pink, charging its violet.
-constexpr uint16_t COLOR_LOW = RGB565(0xE0, 0x7A, 0x90);
+// The battery gauge: green, and red once only the last segment is left.
+constexpr uint16_t COLOR_GAUGE = RGB565(0x4C, 0xD9, 0x64);
+constexpr uint16_t COLOR_GAUGE_LOW = RGB565(0xE8, 0x3A, 0x3A);
 
 // Nothing on the screen but the text (the user, 2026-12-18): Terminus 20,
 // 10x21 cells, over the whole screen; where depends on the rotation
@@ -418,7 +419,7 @@ void drawGauge() {
   int16_t top = bubble::MARGIN;
   int16_t pitch = (gfx->height() - 2 * bubble::MARGIN) / bubble::GAUGE_SEGMENTS;
   int lit = bubble::segmentsLit(batteryPercent);
-  uint16_t color = asleep() ? COLOR_ASLEEP : batteryCharging ? COLOR_VIOLET : batteryPercent <= 20 ? COLOR_LOW : COLOR_CYAN;
+  uint16_t color = asleep() ? COLOR_ASLEEP : lit <= 1 ? COLOR_GAUGE_LOW : COLOR_GAUGE;
   for (int segment = 0; segment < bubble::GAUGE_SEGMENTS; ++segment) {
     // Segment 0 is the bottom one.
     int16_t y = top + (bubble::GAUGE_SEGMENTS - 1 - segment) * pitch;

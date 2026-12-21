@@ -24,7 +24,7 @@ static void fits(const bubble::Geometry &shape, const char *what) {
 
 int main() {
   bubble::Geometry sideways = bubble::geometryFor(320, 172, 10, 21);
-  expect(sideways.columns == 29 && sideways.rows == 7, "sideways: 29x7, a column for the gauge");
+  expect(sideways.columns == 30 && sideways.rows == 7, "sideways: 30x7 beside the gauge");
   fits(sideways, "sideways fits");
 
   bubble::Geometry upright = bubble::geometryFor(172, 320, 10, 21);
