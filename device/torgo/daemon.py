@@ -86,9 +86,13 @@ class DaemonSettings:
     sleep_after_minutes: float = 10.0
     backlight: int = 80
     asleep_backlight: int = 10
-    # The gateway on bricktop, and the Whisplay's sound card for the mic and speaker.
+    # The gateway on bricktop, and the Whisplay's sound card: the mic straight
+    # from the card at 16 kHz, the speaker through the Whisplay's default
+    # device, which resamples any voice to the card's 48 kHz (plughw passes
+    # 22050 Hz on, and the codec refuses it).
     gateway_url: str = "https://torgo.brick.nozdormu.cloud"
     audio_device: str = "plughw:CARD=whisplaysound"
+    speaker_device: str = "default"
     bubble_rotation: int = 1
     keystroke_volume: int = 8
 
@@ -109,6 +113,7 @@ def load_settings(path: Path = face.SETTINGS_PATH) -> DaemonSettings:
             asleep_backlight=int(section.get("asleep_backlight", defaults.asleep_backlight)),
             gateway_url=str(section.get("gateway_url", defaults.gateway_url)),
             audio_device=str(section.get("audio_device", defaults.audio_device)),
+            speaker_device=str(section.get("speaker_device", defaults.speaker_device)),
             bubble_rotation=int(section.get("bubble_rotation", defaults.bubble_rotation)) % 4,
             keystroke_volume=max(0, min(100, int(section.get("keystroke_volume", defaults.keystroke_volume)))),
         )
@@ -241,7 +246,7 @@ def main() -> None:
     bubble = SpeechBubble(rotation=settings.bubble_rotation)
     keystrokes = Keystrokes(settings.keystroke_volume / 100, typing=lambda: bubble.connected(time.monotonic()))
     talk = Conversation(
-        Recorder(settings.audio_device), Gateway(settings.gateway_url), Player(settings.audio_device), keystrokes
+        Recorder(settings.audio_device), Gateway(settings.gateway_url), Player(settings.speaker_device), keystrokes
     )
     power = PowerMenu(show=bubble.menu)
     battery = Battery()
