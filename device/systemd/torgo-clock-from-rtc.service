@@ -1,0 +1,11 @@
+[Unit]
+Description=torgo: the system time from the PiSugar's RTC, before NTP
+After=pisugar-server.service
+Wants=pisugar-server.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/torgo-clock from-rtc
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,63 @@
+#!/bin/sh
+# torgo's clock. The Pi has no clock of its own while it's off; the PiSugar
+# 3's battery-backed RTC does, and pisugar-server (TCP 8423) reads and sets it.
+#   torgo-clock from-rtc   at boot, before NTP: the system time from the RTC
+#   torgo-clock to-rtc     once NTP has synced: the RTC from the system time
+set -u
+
+pisugar() {
+    echo "$1" | nc -q1 127.0.0.1 8423 2>/dev/null
+}
+
+synced() {
+    [ "$(timedatectl show -p NTPSynchronized --value)" = "yes" ]
+}
+
+# pisugar-server takes a few seconds to reach the RTC after it starts.
+wait_for_rtc() {
+    for second in $(seq 1 30); do
+        case "$(pisugar 'get rtc_time')" in
+            "rtc_time: 2"*) return 0 ;;
+        esac
+        sleep 1
+    done
+    echo "torgo-clock: the PiSugar's RTC doesn't answer" >&2
+    return 1
+}
+
+case "${1:-}" in
+from-rtc)
+    if synced; then
+        echo "torgo-clock: NTP already set the time"
+        exit 0
+    fi
+    wait_for_rtc || exit 0
+    rtc="$(pisugar 'get rtc_time')"
+    rtc_epoch="$(date -d "${rtc#rtc_time: }" +%s 2>/dev/null)" || {
+        echo "torgo-clock: can't read '$rtc'" >&2
+        exit 0
+    }
+    # timesyncd keeps the last time it knew as this file's mtime: an RTC
+    # behind it lost power or was never set, and is worse than no clock.
+    floor="$(stat -c %Y /var/lib/systemd/timesync/clock 2>/dev/null || echo 0)"
+    if [ "$rtc_epoch" -lt "$floor" ]; then
+        echo "torgo-clock: the RTC ($rtc) is behind the last known time; leaving the clock to NTP" >&2
+        exit 0
+    fi
+    pisugar 'rtc_rtc2pi' >/dev/null
+    echo "torgo-clock: system time set from the RTC: $(date -Iseconds)"
+    ;;
+to-rtc)
+    if ! synced; then
+        echo "torgo-clock: NTP hasn't synced; the RTC is left as is"
+        exit 0
+    fi
+    wait_for_rtc || exit 0
+    pisugar 'rtc_pi2rtc' >/dev/null
+    echo "torgo-clock: RTC set from NTP time: $(pisugar 'get rtc_time')"
+    ;;
+*)
+    echo "usage: torgo-clock from-rtc | to-rtc" >&2
+    exit 2
+    ;;
+esac
