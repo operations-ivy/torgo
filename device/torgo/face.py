@@ -49,9 +49,11 @@ HEAD_LEFT = (WIDTH - HEAD_WIDTH) // 2
 HEAD_TOP = (HEIGHT - HEAD_HEIGHT) // 2
 
 # The bob: a gentle hover, a few screen pixels each way, once every BOB_TICKS
-# frames (about three seconds at ten frames a second).
-BOB_PIXELS = 5.0
-BOB_TICKS = 30
+# frames (about five seconds at ten frames a second). Kept small and slow: the
+# head is redrawn only on frames where it moves a whole pixel, and with no
+# tearing sync on the panel each of those can show a tear.
+BOB_PIXELS = 3.0
+BOB_TICKS = 50
 
 # The palette. The background is torgo's Retro-CRT tint (homelab-context
 # docs/theme.md), matching the ESP32 bubble; on it sit Data's colours: pale
