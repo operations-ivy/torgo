@@ -8,6 +8,8 @@ Settings come from the environment:
   VOICE           Piper's voice (default en_US-danny-low)
   CLAUDE_MODEL    (default haiku)
   PORT            (default 8080)
+  TORGO_LOG_EXCHANGES  "true" logs every question and answer (off by default;
+                  on for a while to review torgo's answers)
 """
 
 import os
@@ -23,9 +25,13 @@ from .context import ContextStore  # noqa: E402
 from .models import ensure_voice  # noqa: E402
 from .hearing import Ears  # noqa: E402
 from .speaking import Voice  # noqa: E402
-from .web import create_app  # noqa: E402
+from .web import forget, create_app  # noqa: E402
 
 log = brick_observe.get_logger(__name__)
+
+
+def _log_exchange(**fields: object) -> None:
+    log.info("exchange", **fields)
 
 
 def main() -> None:
@@ -39,7 +45,11 @@ def main() -> None:
     brain = Brain(model=os.environ.get("CLAUDE_MODEL", "haiku"), context=context.file)
     port = int(os.environ.get("PORT", "8080"))
     log.info("listening on port %d", port)
-    app = create_app(ears, brain, voice, context)
+    record = forget
+    if os.environ.get("TORGO_LOG_EXCHANGES", "").lower() == "true":
+        log.info("logging every exchange")
+        record = _log_exchange
+    app = create_app(ears, brain, voice, context, record)
     brick_observe.flask.instrument(app)
     app.run(host="0.0.0.0", port=port, threaded=True)
 
