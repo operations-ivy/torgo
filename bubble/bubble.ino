@@ -20,7 +20,7 @@
 #include "terminus_fonts.h"
 #include "touch.h"
 
-constexpr const char *FIRMWARE_VERSION = "0.3.0";
+constexpr const char *FIRMWARE_VERSION = "0.4.0";
 
 // The board's wiring, from Waveshare's examples.
 constexpr int8_t PIN_LCD_DC = 15;
@@ -62,6 +62,8 @@ constexpr uint16_t COLOR_HALO_FAR = RGB565(0x14, 0x2C, 0x35);
 // face's sleeping grey, #3A4350).
 constexpr uint16_t COLOR_ASLEEP = RGB565(0x1C, 0x21, 0x28);
 constexpr int16_t HALO_REACH = 2;
+// The battery gauge: low is the face's pink, charging its violet.
+constexpr uint16_t COLOR_LOW = RGB565(0xE0, 0x7A, 0x90);
 
 // Nothing on the screen but the text (the user, 2026-12-18): Terminus 20,
 // 10x21 cells, over the whole screen; where depends on the rotation
@@ -98,6 +100,9 @@ bubble::Hold hold;
 // A menu from torgo (its power menu): full-width bands, one an item, in place
 // of the text until torgo sends an empty one. A touch then says which band.
 std::vector<std::string> menu;
+// The battery, from torgo ("battery", "charging"); -1 until it says.
+int batteryPercent = -1;
+bool batteryCharging = false;
 
 // Waveshare's register setup for the JD9853 panel, as in their
 // 01_gfx_helloworld example (Apache-2.0).
@@ -354,6 +359,7 @@ void sendHello() {
   has.add("backlight");
   has.add("touch");
   has.add("menu");
+  has.add("battery");
   send(message);
 }
 
@@ -402,6 +408,29 @@ void drawMenu() {
   }
 }
 
+// The battery gauge down the right edge: GAUGE_SEGMENTS stacked, lit from the
+// bottom. Not drawn under a menu, or before torgo has said.
+void drawGauge() {
+  if (!menu.empty() || batteryPercent < 0) {
+    return;
+  }
+  int16_t left = gfx->width() - bubble::MARGIN - bubble::GAUGE_WIDTH;
+  int16_t top = bubble::MARGIN;
+  int16_t pitch = (gfx->height() - 2 * bubble::MARGIN) / bubble::GAUGE_SEGMENTS;
+  int lit = bubble::segmentsLit(batteryPercent);
+  uint16_t color = asleep() ? COLOR_ASLEEP : batteryCharging ? COLOR_VIOLET : batteryPercent <= 20 ? COLOR_LOW : COLOR_CYAN;
+  for (int segment = 0; segment < bubble::GAUGE_SEGMENTS; ++segment) {
+    // Segment 0 is the bottom one.
+    int16_t y = top + (bubble::GAUGE_SEGMENTS - 1 - segment) * pitch;
+    gfx->fillRect(left, y, bubble::GAUGE_WIDTH, pitch - 3, COLOR_BLACK);
+    if (segment < lit) {
+      gfx->fillRect(left, y, bubble::GAUGE_WIDTH, pitch - 3, color);
+    } else {
+      gfx->drawRect(left, y, bubble::GAUGE_WIDTH, pitch - 3, COLOR_HALO_FAR);
+    }
+  }
+}
+
 void setMenu(JsonArray items) {
   menu.clear();
   for (JsonVariant item : items) {
@@ -412,6 +441,7 @@ void setMenu(JsonArray items) {
   if (menu.empty()) {
     gfx->fillScreen(COLOR_BLACK);
     redrawPage();  // the text as it was
+    drawGauge();
   } else {
     drawMenu();
   }
@@ -480,6 +510,7 @@ void setRotation(uint8_t turned) {
   typing = Typing();
   gfx->fillScreen(COLOR_BLACK);
   clearText();
+  drawGauge();
 }
 
 void handle(const String &line, uint32_t now) {
@@ -509,11 +540,21 @@ void handle(const String &line, uint32_t now) {
       state = next;
       if (asleep() != wasAsleep) {
         redrawPage();  // dimmed for sleep, lit again on waking
+        drawGauge();
       }
     }
   }
   if (message["backlight"].is<int>()) {
     setBacklight(message["backlight"].as<int>());
+  }
+  if (message["battery"].is<int>()) {
+    int percent = constrain(message["battery"].as<int>(), 0, 100);
+    bool charging = message["charging"] | false;
+    if (percent != batteryPercent || charging != batteryCharging) {
+      batteryPercent = percent;
+      batteryCharging = charging;
+      drawGauge();
+    }
   }
   if (message["menu"].is<JsonArray>()) {
     setMenu(message["menu"].as<JsonArray>());

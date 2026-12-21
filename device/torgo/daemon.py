@@ -43,6 +43,7 @@ from torgo.conversation import (
 )
 from torgo.face import State
 from torgo.mood import Mood
+from torgo.battery import Battery, Reading
 from torgo.power import PowerMenu
 
 log = logging.getLogger("torgo")
@@ -75,7 +76,7 @@ class Bubble(Protocol):
     def say(self, text: str, seconds: float) -> None: ...
     def clear(self) -> None: ...
     def menu(self, items: list[str]) -> None: ...
-    def show(self, state: str, backlight: int, now: float) -> None: ...
+    def show(self, state: str, backlight: int, now: float, battery: Reading | None = None) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -164,6 +165,7 @@ def run(
     talk: Talk | None = None,
     bubble: Bubble | None = None,
     power: PowerMenu | None = None,
+    battery: Battery | None = None,
     *,
     stopping: Callable[[], bool],
     clock: Callable[[], float] = time.monotonic,
@@ -210,7 +212,7 @@ def run(
         display.led(mood.led())
         display.backlight(mood.backlight())
         if bubble is not None:
-            bubble.show(mood.state.value, mood.backlight(), started)
+            bubble.show(mood.state.value, mood.backlight(), started, battery.reading if battery else None)
         tick += 1
         frame_time = 1 / (ASLEEP_FPS if mood.state is State.SLEEPING else AWAKE_FPS)
         pause(max(0.0, frame_time - (clock() - started)))
@@ -238,11 +240,14 @@ def main() -> None:
         Recorder(settings.audio_device), Gateway(settings.gateway_url), Player(settings.audio_device), keystrokes
     )
     power = PowerMenu(show=bubble.menu)
+    battery = Battery()
+    battery.start()
     bubble.start()
     log.info("torgo's face is up, asking %s", settings.gateway_url)
     try:
-        run(display, mood, face.Screen(face.load_settings()), talk, bubble, power, stopping=stop.is_set)
+        run(display, mood, face.Screen(face.load_settings()), talk, bubble, power, battery, stopping=stop.is_set)
     finally:
+        battery.stop()
         bubble.stop()
         display.close()
         log.info("torgo's face is down")

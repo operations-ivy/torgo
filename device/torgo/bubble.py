@@ -30,6 +30,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from torgo.battery import Reading
+
 log = logging.getLogger("torgo")
 
 # The ESP32-C6's own USB serial port: one, whatever its serial number.
@@ -134,10 +136,12 @@ class Bubble:
         """A menu in place of the text, a band an item; [] puts the text back."""
         self._send({"menu": [ascii_text(item) for item in items]})
 
-    def show(self, state: str, backlight: int, now: float) -> None:
-        """The face's state, the backlight and which way up the screen is,
-        when they change or the bubble is new; and torgo's heartbeat."""
-        status = {"state": state, "backlight": backlight, "rotation": self._rotation}
+    def show(self, state: str, backlight: int, now: float, battery: Reading | None = None) -> None:
+        """The face's state, the backlight, which way up the screen is and the
+        battery, when they change or the bubble is new; and torgo's heartbeat."""
+        status: dict[str, Any] = {"state": state, "backlight": backlight, "rotation": self._rotation}
+        if battery is not None:
+            status |= {"battery": battery.percent, "charging": battery.charging}
         with self._lock:
             fresh, self._fresh = self._fresh, False
         if fresh or status != self._shown:

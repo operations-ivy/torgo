@@ -244,8 +244,9 @@ class FakeBubble:
     def menu(self, items):
         self.menus.append(items)
 
-    def show(self, state, backlight, now):
+    def show(self, state, backlight, now, battery=None):
         self.shown.append((state, backlight))
+        self.battery = battery
 
 
 def test_with_the_bubble_a_touch_is_the_button():
