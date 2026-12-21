@@ -87,6 +87,8 @@ class Bubble:
     ) -> None:
         self._flashing = flashing
         self.touches: queue.SimpleQueue[bool] = queue.SimpleQueue()
+        # While a menu is up: the band each touch landed in (power.py).
+        self.choices: queue.SimpleQueue[int] = queue.SimpleQueue()
         self._rotation = rotation
         self._opener = opener
         self._clock = clock
@@ -127,6 +129,10 @@ class Bubble:
 
     def clear(self) -> None:
         self._send({"clear": True})
+
+    def menu(self, items: list[str]) -> None:
+        """A menu in place of the text, a band an item; [] puts the text back."""
+        self._send({"menu": [ascii_text(item) for item in items]})
 
     def show(self, state: str, backlight: int, now: float) -> None:
         """The face's state, the backlight and which way up the screen is,
@@ -221,6 +227,8 @@ class Bubble:
         match message.get("touch"):
             case "down":
                 self.touches.put(True)
+                if isinstance(item := message.get("item"), int):
+                    self.choices.put(item)
             case "up":
                 self.touches.put(False)
 

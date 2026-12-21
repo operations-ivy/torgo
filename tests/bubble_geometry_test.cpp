@@ -31,6 +31,17 @@ int main() {
   expect(upright.columns == 16 && upright.rows == 14, "upright: 16x14");
   fits(upright, "upright fits");
 
+  // The power menu's bands: the panel is 172 wide, 320 tall, upright.
+  expect(bubble::bandAt(86, 10, 0, 172, 320, 2) == 0, "upright: near the top is the first band");
+  expect(bubble::bandAt(86, 310, 0, 172, 320, 2) == 1, "upright: near the bottom is the second");
+  expect(bubble::bandAt(170, 160, 1, 172, 320, 2) == 0, "turned once: the panel's right is the top");
+  expect(bubble::bandAt(2, 160, 1, 172, 320, 2) == 1, "turned once: the panel's left is the bottom");
+  expect(bubble::bandAt(86, 310, 2, 172, 320, 2) == 0, "turned twice: the panel's bottom is the top");
+  expect(bubble::bandAt(2, 160, 3, 172, 320, 2) == 0, "turned three times: the panel's left is the top");
+  expect(bubble::bandAt(500, 500, 1, 172, 320, 2) == 0, "off the panel: clamped to an edge");
+  expect(bubble::bandAt(10, 10, 0, 172, 320, 0) == -1, "no bands: none");
+  expect(bubble::bandAt(86, 319, 0, 172, 320, 3) == 2, "three bands: the last");
+
   if (failures == 0) {
     std::puts("ok");
   }

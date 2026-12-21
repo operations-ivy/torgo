@@ -24,6 +24,8 @@ install -m 0755 "$here/sbin/torgo-clock" /usr/local/sbin/torgo-clock
 for unit in torgo-clock-from-rtc.service torgo-clock-to-rtc.service torgo-clock-to-rtc.timer; do
     install -m 0644 "$here/systemd/$unit" "/etc/systemd/system/$unit"
 done
+# The power menu on the bubble: torgo-face may power off and restart.
+install -m 0644 "$here/polkit/50-torgo-power.rules" /etc/polkit-1/rules.d/50-torgo-power.rules
 systemctl daemon-reload
 systemctl enable torgo-clock-from-rtc.service torgo-clock-to-rtc.timer
 systemctl enable torgo-face.service

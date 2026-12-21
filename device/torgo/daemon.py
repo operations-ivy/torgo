@@ -43,6 +43,7 @@ from torgo.conversation import (
 )
 from torgo.face import State
 from torgo.mood import Mood
+from torgo.power import PowerMenu
 
 log = logging.getLogger("torgo")
 
@@ -68,10 +69,12 @@ class Talk(Protocol):
 
 class Bubble(Protocol):
     touches: queue.SimpleQueue[bool]
+    choices: queue.SimpleQueue[int]
 
     def connected(self, now: float) -> bool: ...
     def say(self, text: str, seconds: float) -> None: ...
     def clear(self) -> None: ...
+    def menu(self, items: list[str]) -> None: ...
     def show(self, state: str, backlight: int, now: float) -> None: ...
 
 
@@ -160,6 +163,7 @@ def run(
     screen: face.Screen,
     talk: Talk | None = None,
     bubble: Bubble | None = None,
+    power: PowerMenu | None = None,
     *,
     stopping: Callable[[], bool],
     clock: Callable[[], float] = time.monotonic,
@@ -182,11 +186,19 @@ def run(
         if pressed_at is not None and by_touch != touch:
             # The bubble came or went mid-press: that press is over.
             pressed_at = _press(False, pressed_at, talk, mood, started)
+        if power is not None and power.open:
+            # The menu has the bubble's touches; the Whisplay's button still talks.
+            for item in _drain(bubble.choices):
+                power.choose(item, started)
+            power.tick(started)
+            touches = []
         for pressed in touches if touch else buttons:
             if pressed and bubble is not None:
                 bubble.clear()  # a new question
             pressed_at = _press(pressed, pressed_at, talk, mood, started)
             by_touch = touch
+            if touch and power is not None and power.press(pressed, started):
+                break  # the menu is open: the rest of these touches are its
         mood.update(started)
         if mood.state is not shown:
             log.info("face: %s", mood.state.value)
@@ -225,10 +237,11 @@ def main() -> None:
     talk = Conversation(
         Recorder(settings.audio_device), Gateway(settings.gateway_url), Player(settings.audio_device), keystrokes
     )
+    power = PowerMenu(show=bubble.menu)
     bubble.start()
     log.info("torgo's face is up, asking %s", settings.gateway_url)
     try:
-        run(display, mood, face.Screen(face.load_settings()), talk, bubble, stopping=stop.is_set)
+        run(display, mood, face.Screen(face.load_settings()), talk, bubble, power, stopping=stop.is_set)
     finally:
         bubble.stop()
         display.close()

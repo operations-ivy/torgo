@@ -41,6 +41,7 @@ torgo to the bubble:
 | `"clear": true` | empties the bubble (a new question) |
 | `"state": "<face state>"` | the face's state (`idle`, `listening`, `thinking`, ...); `thinking` turns the cursor violet, and `sleeping` redraws the page in a dark grey (half the face's sleeping grey) with no glow, until torgo wakes |
 | `"backlight": <0-100>` | the screen's brightness |
+| `"menu": ["...", ...]` | full-width bands, one an item from the top, in place of the text (0.3.0: torgo's power menu, `device/torgo/power.py`); `"menu": []` puts the text back |
 | `"rotation": <0-3>` | which way up the screen is, a quarter turn at a time clockwise from the panel upright. It starts at 1, landscape, since the bubble sits on its side; torgo sends `bubble_rotation` from `settings.yaml`, so a wrong guess needs no new build |
 | `"beat": <n>` | torgo's heartbeat |
 
@@ -50,7 +51,7 @@ The bubble to torgo:
 | --- | --- |
 | `"hello": {"firmware", "columns", "rows", "rotation", "has"}` | at boot, when asked, and after a turn. `columns` and `rows` are the text area in characters (30x7 on its side, 16x14 upright); `has` lists what it can do |
 | `"beat": <n>` | every 2 s |
-| `"touch": "down"` / `"up"` | a finger went down anywhere on the screen, or lifted |
+| `"touch": "down"` / `"up"` | a finger went down anywhere on the screen, or lifted. While a menu is up, a `"down"` carries `"item"`: the band it landed in, from 0 at the top |
 | `"error": "screen"` | the screen didn't start |
 
 **The bubble is optional.** torgo works without it: the face, the voice and

@@ -4,6 +4,7 @@ import random
 import pytest
 
 from torgo import daemon, face
+from torgo.power import Action, PowerMenu
 from torgo.conversation import Failed, Finished, Missed, Speaking
 from torgo.face import State
 from torgo.mood import Mood
@@ -42,7 +43,7 @@ class FakeClock:
         self.now += seconds
 
 
-def run_for(display, mood, frames, before_frame=None, talk=None, bubble=None):
+def run_for(display, mood, frames, before_frame=None, talk=None, bubble=None, power=None):
     clock = FakeClock()
     count = 0
 
@@ -53,7 +54,7 @@ def run_for(display, mood, frames, before_frame=None, talk=None, bubble=None):
         count += 1
         return count > frames
 
-    daemon.run(display, mood, face.Screen(), talk, bubble, stopping=stopping, clock=clock, pause=clock.pause)
+    daemon.run(display, mood, face.Screen(), talk, bubble, power, stopping=stopping, clock=clock, pause=clock.pause)
     return clock
 
 
@@ -224,7 +225,9 @@ def test_a_release_with_no_press_is_ignored():
 class FakeBubble:
     def __init__(self, connected=True):
         self.touches = queue.SimpleQueue()
+        self.choices = queue.SimpleQueue()
         self.is_connected = connected
+        self.menus = []
         self.said = []
         self.clears = 0
         self.shown = []
@@ -237,6 +240,9 @@ class FakeBubble:
 
     def clear(self):
         self.clears += 1
+
+    def menu(self, items):
+        self.menus.append(items)
 
     def show(self, state, backlight, now):
         self.shown.append((state, backlight))
@@ -309,3 +315,31 @@ def test_each_sentence_goes_to_the_bubble():
 
     run_for(display, mood, frames=8, before_frame=script, talk=talk, bubble=bubble)
     assert bubble.said == [("Paris.", pytest.approx(1.2)), ("Didn't catch that.", pytest.approx(0.8))]
+
+
+def test_three_taps_on_the_bubble_open_the_power_menu():
+    display, talk, bubble = FakeDisplay(), FakeTalk(), FakeBubble()
+    done = []
+    power = PowerMenu(show=bubble.menu, act=done.append)
+    mood = Mood(chooser=random.Random(1))
+
+    def script(count, shown_on):
+        if count in (2, 4, 6):
+            bubble.touches.put(True)
+        if count in (3, 5, 7):
+            bubble.touches.put(False)
+        if count == 9:  # POWER OFF: a touch, and the band it landed in
+            bubble.touches.put(True)
+            bubble.choices.put(0)
+        if count == 10:
+            bubble.touches.put(False)
+        if count == 12:  # and again, to confirm
+            bubble.touches.put(True)
+            bubble.choices.put(0)
+
+    run_for(display, mood, frames=14, before_frame=script, talk=talk, bubble=bubble, power=power)
+    assert bubble.menus[0] == ["POWER OFF", "RESTART"]
+    assert done == [Action.POWER_OFF]
+    # The taps were too short to ask anything, and the menu's touches never talked.
+    assert talk.presses == 3
+    assert all(held < 0.15 for held in talk.releases)

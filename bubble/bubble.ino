@@ -20,7 +20,7 @@
 #include "terminus_fonts.h"
 #include "touch.h"
 
-constexpr const char *FIRMWARE_VERSION = "0.2.2";
+constexpr const char *FIRMWARE_VERSION = "0.3.0";
 
 // The board's wiring, from Waveshare's examples.
 constexpr int8_t PIN_LCD_DC = 15;
@@ -95,6 +95,9 @@ bool overlong = false;
 // A finger held anywhere on the screen is torgo's talk button while the
 // bubble is connected: torgo records while it's down (README.md, "Serial").
 bubble::Hold hold;
+// A menu from torgo (its power menu): full-width bands, one an item, in place
+// of the text until torgo sends an empty one. A touch then says which band.
+std::vector<std::string> menu;
 
 // Waveshare's register setup for the JD9853 panel, as in their
 // 01_gfx_helloworld example (Apache-2.0).
@@ -350,13 +353,68 @@ void sendHello() {
   has.add("screen");
   has.add("backlight");
   has.add("touch");
+  has.add("menu");
   send(message);
 }
 
-void sendTouch(bool down) {
+void sendTouch(bool down, int item = -1) {
   JsonDocument message;
   message["touch"] = down ? "down" : "up";
+  if (item >= 0) {
+    message["item"] = item;
+  }
   send(message);
+}
+
+// The menu: each item a band, outlined, its label centred and lit like the
+// text. torgo decides what a tap on one means.
+void drawMenu() {
+  gfx->fillScreen(COLOR_BLACK);
+  cursorDrawn = false;
+  int count = static_cast<int>(menu.size());
+  int16_t bandHeight = gfx->height() / count;
+  gfx->setFont(&Terminus20);
+  for (int item = 0; item < count; ++item) {
+    int16_t top = item * bandHeight;
+    gfx->drawRoundRect(bubble::MARGIN, top + bubble::MARGIN, gfx->width() - 2 * bubble::MARGIN,
+                       bandHeight - 2 * bubble::MARGIN, 8, COLOR_CYAN);
+    std::string label = bubble::ascii(menu[item].c_str());
+    if (static_cast<int>(label.size()) > shape.columns) {
+      label.resize(shape.columns);
+    }
+    int16_t left = (gfx->width() - static_cast<int16_t>(label.size()) * CELL_WIDTH) / 2;
+    int16_t baseline = top + (bandHeight - CELL_HEIGHT) / 2 + Terminus20Ascent;
+    for (bool glow : {true, false}) {
+      for (size_t cell = 0; cell < label.size(); ++cell) {
+        if (label[cell] == ' ') {
+          continue;
+        }
+        int16_t at = left + static_cast<int16_t>(cell) * CELL_WIDTH;
+        if (glow) {
+          drawGlow(label[cell], at, baseline);
+        } else {
+          gfx->setTextColor(COLOR_TEXT);
+          gfx->setCursor(at, baseline);
+          gfx->write(static_cast<uint8_t>(label[cell]));
+        }
+      }
+    }
+  }
+}
+
+void setMenu(JsonArray items) {
+  menu.clear();
+  for (JsonVariant item : items) {
+    if (item.is<const char *>()) {
+      menu.emplace_back(item.as<const char *>());
+    }
+  }
+  if (menu.empty()) {
+    gfx->fillScreen(COLOR_BLACK);
+    redrawPage();  // the text as it was
+  } else {
+    drawMenu();
+  }
 }
 
 // Waveshare's library sets this from the chip's interrupt and reads the chip
@@ -368,14 +426,20 @@ void readTouch(uint32_t now) {
   bsp_touch_read();
   touch_data_t points;
   bubble::Report report = bubble::Report::NONE;
-  if (bsp_touch_get_coordinates(&points)) {
+  bool touching = bsp_touch_get_coordinates(&points);
+  if (touching) {
     report = bubble::Report::TOUCHING;
   } else if (reported) {
     report = bubble::Report::LIFTED;  // the chip answered: no finger
   }
   switch (hold.update(report, now)) {
     case bubble::Change::DOWN:
-      sendTouch(true);
+      if (touching && !menu.empty()) {
+        sendTouch(true, bubble::bandAt(points.coords[0].x, points.coords[0].y, rotation, PANEL_WIDTH, PANEL_HEIGHT,
+                                       static_cast<int>(menu.size())));
+      } else {
+        sendTouch(true);
+      }
       break;
     case bubble::Change::UP:
       sendTouch(false);
@@ -451,6 +515,9 @@ void handle(const String &line, uint32_t now) {
   if (message["backlight"].is<int>()) {
     setBacklight(message["backlight"].as<int>());
   }
+  if (message["menu"].is<JsonArray>()) {
+    setMenu(message["menu"].as<JsonArray>());
+  }
 }
 
 void readSerial(uint32_t now) {
@@ -482,8 +549,8 @@ void setup() {
   }
   lcd_reg_init();
   ledcAttach(PIN_LCD_BACKLIGHT, 5000, 10);
-  // Where on the screen a finger is doesn't matter (anywhere is the talk
-  // button), so the touch layer stays upright whatever the rotation.
+  // The touch layer stays upright whatever the rotation: anywhere is the
+  // talk button, and bubble::bandAt turns a menu's touches itself.
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
   bsp_touch_init(&Wire, PIN_TOUCH_RST, PIN_TOUCH_INT, 0, PANEL_WIDTH, PANEL_HEIGHT);
   setRotation(DEFAULT_ROTATION);
@@ -496,8 +563,10 @@ void loop() {
   uint32_t now = millis();
   readSerial(now);
   readTouch(now);
-  type(now);
-  blink(now);
+  if (menu.empty()) {  // the menu covers the text: it waits until it closes
+    type(now);
+    blink(now);
+  }
   if (now - lastBeat >= BEAT_MS) {
     lastBeat = now;
     sendBeat();

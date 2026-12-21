@@ -33,4 +33,42 @@ inline Geometry geometryFor(int16_t width, int16_t height, int16_t cellWidth, in
   return shape;
 }
 
+// Which of `bands` equal, full-width bands (stacked down the screen as it's
+// turned) a touch is in. The touch layer reports in the panel's upright
+// coordinates whatever the turn (setup() keeps it at rotation 0), so this
+// turns the point the way Arduino_GFX turns the screen: rotation 1 is a
+// quarter turn clockwise, so the screen's top edge is the panel's right.
+inline int bandAt(int px, int py, uint8_t rotation, int panelWidth, int panelHeight, int bands) {
+  if (bands <= 0) {
+    return -1;
+  }
+  int down = 0;
+  int tall = 0;
+  switch (rotation % 4) {
+    case 1:
+      down = panelWidth - 1 - px;
+      tall = panelWidth;
+      break;
+    case 2:
+      down = panelHeight - 1 - py;
+      tall = panelHeight;
+      break;
+    case 3:
+      down = px;
+      tall = panelWidth;
+      break;
+    default:
+      down = py;
+      tall = panelHeight;
+      break;
+  }
+  if (down < 0) {
+    down = 0;
+  }
+  if (down >= tall) {
+    down = tall - 1;
+  }
+  return down * bands / tall;
+}
+
 }  // namespace bubble
