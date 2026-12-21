@@ -7,7 +7,7 @@ from torgo_gateway.answering import AnswerFailed
 from torgo_gateway.context import LARGEST, ContextStore
 from torgo_gateway.hearing import BadAudio
 from torgo_gateway.speaking import Speech
-from torgo_gateway.web import MISSED, create_app
+from torgo_gateway.web import MISSED, create_app, forget
 
 
 class FakeEars:
@@ -51,8 +51,8 @@ def client(store):
     return create_app(FakeEars(), FakeBrain(), FakeVoice(), store).test_client()
 
 
-def ask(store, *, ears=None, brain=None, body=b"RIFF"):
-    app = create_app(ears or FakeEars(), brain or FakeBrain(), FakeVoice(), store)
+def ask(store, *, ears=None, brain=None, body=b"RIFF", record=None):
+    app = create_app(ears or FakeEars(), brain or FakeBrain(), FakeVoice(), store, record or forget)
     response = app.test_client().post("/ask", data=body)
     return response.status_code, [json.loads(line) for line in response.get_data(as_text=True).splitlines()]
 
@@ -129,3 +129,47 @@ def test_a_context_too_long_is_refused(client, store):
 )
 def test_a_malformed_context_is_refused(client, body):
     assert client.put("/context", json=body).status_code == 400
+
+
+class Exchanges:
+    """A recorder that keeps what it's given, for the tests to read."""
+
+    def __init__(self) -> None:
+        self.kept: list[dict[str, object]] = []
+
+    def __call__(self, **fields: object) -> None:
+        self.kept.append(fields)
+
+
+def test_an_exchange_is_recorded_with_its_answer(store):
+    exchanges = Exchanges()
+    ask(store, body=b"R" * 64000, record=exchanges)
+    (exchange,) = exchanges.kept
+    assert exchange["heard"] == "what's the tallest mountain?"
+    assert exchange["answer"] == "Everest. Obviously."
+    assert exchange["recording_s"] == 2.0
+    assert {"hear_ms", "answer_ms"} <= exchange.keys()
+
+
+def test_a_failed_answer_is_recorded_with_its_error(store):
+    class FailingBrain:
+        def answer(self, question: str) -> str:
+            raise AnswerFailed("no answer in 45 s")
+
+    exchanges = Exchanges()
+    ask(store, brain=FailingBrain(), record=exchanges)
+    (exchange,) = exchanges.kept
+    assert exchange["error"] == "no answer in 45 s"
+    assert "answer" not in exchange
+
+
+def test_a_missed_recording_is_recorded(store):
+    exchanges = Exchanges()
+    ask(store, ears=FakeEars(heard=""), record=exchanges)
+    assert exchanges.kept[0]["missed"] is True
+
+
+def test_bad_audio_is_recorded(store):
+    exchanges = Exchanges()
+    ask(store, body=b"bad", record=exchanges)
+    assert exchanges.kept[0]["error"] == "not a WAV file"

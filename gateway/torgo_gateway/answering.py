@@ -4,19 +4,73 @@
 servers and no saved sessions: it can only talk. The token comes from
 CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`), which the CLI reads itself.
 The context from the web page, if any, is appended to the persona.
+
+Each run starts fresh, so the Brain keeps the last few exchanges itself (its
+Memory) and puts them before the question: a follow-up like "can you do that?"
+then knows what "that" is.
 """
 
 import subprocess
+import threading
+import time
+from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 PERSONA = (
-    "You are torgo, a small pocket gadget with a pixel face and dark round shades. "
-    "You have some attitude: dry, a little sardonic, never mean, and brief. "
-    "Your answer is spoken aloud and shown in a small speech bubble, so answer in "
-    "one to three short sentences of plain speech: no lists, no markdown, no emoji, "
-    "and spell out symbols and units as they're said."
+    "You are torgo, a small pocket gadget: a pixel-art head floating on a tiny screen. "
+    "You are dry and a little sardonic, never mean. "
+    "Your answer is spoken aloud and shown in a small speech bubble, so answer in one "
+    "sentence of plain speech, under 25 words, unless asked for more: no lists, no "
+    "markdown, no emoji, and spell out symbols and units as they're said. "
+    "Answer the question first. Character is a few words at most, and never remark on "
+    "whether a question is on-topic. "
+    "You have no tools, no internet and no live readings of anything. If asked for a "
+    "live figure, say in one sentence that you can't see it, and never promise to look "
+    "something up. "
+    "Earlier exchanges, when there are any, come before the question: use them to "
+    "follow what is meant, and don't repeat yourself."
 )
+
+
+@dataclass(frozen=True)
+class Exchange:
+    question: str
+    answer: str
+    at: float  # the clock's time when it was answered
+
+
+class Memory:
+    """The last few exchanges, kept for a few minutes: a conversation's thread.
+
+    Answers come from the gateway's threads, so it locks.
+    """
+
+    def __init__(self, *, turns: int = 5, minutes: float = 5.0, clock: Callable[[], float] = time.monotonic) -> None:
+        self._exchanges: deque[Exchange] = deque(maxlen=turns)
+        self._keep = minutes * 60
+        self._clock = clock
+        self._lock = threading.Lock()
+
+    def recent(self) -> list[Exchange]:
+        cutoff = self._clock() - self._keep
+        with self._lock:
+            return [exchange for exchange in self._exchanges if exchange.at >= cutoff]
+
+    def remember(self, question: str, answer: str) -> None:
+        with self._lock:
+            self._exchanges.append(Exchange(question, answer, self._clock()))
+
+
+def prompt(question: str, earlier: list[Exchange]) -> str:
+    """The question, after the earlier exchanges when there are any."""
+    if not earlier:
+        return question
+    lines = ["Earlier in this conversation:"]
+    for exchange in earlier:
+        lines += [f"Asked: {exchange.question}", f"You said: {exchange.answer}"]
+    return "\n".join([*lines, "", f"Now asked: {question}"])
 
 
 class AnswerFailed(RuntimeError):
@@ -52,16 +106,20 @@ class Brain:
         persona: str = PERSONA,
         timeout: float = 45.0,
         context: Callable[[], Path | None] = _no_context,
+        memory: Memory | None = None,
     ) -> None:
+        self.memory = memory if memory is not None else Memory()
         self.model = model
         self.persona = persona
         self.timeout = timeout
         self.context = context
 
     def answer(self, question: str) -> str:
+        """Claude's answer, with the recent exchanges for context; it's remembered."""
+        asked = prompt(question, self.memory.recent())
         try:
             finished = subprocess.run(
-                command(question, model=self.model, persona=self.persona, context=self.context()),
+                command(asked, model=self.model, persona=self.persona, context=self.context()),
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
@@ -76,4 +134,6 @@ class Brain:
             lines = (finished.stderr or finished.stdout).strip().splitlines()
             detail = lines[-1] if lines else "no output"
             raise AnswerFailed(f"claude exited {finished.returncode}: {detail}")
-        return finished.stdout.strip()
+        answer = finished.stdout.strip()
+        self.memory.remember(question, answer)
+        return answer
