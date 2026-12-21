@@ -7,7 +7,7 @@ from torgo_gateway.answering import AnswerFailed
 from torgo_gateway.context import LARGEST, ContextStore
 from torgo_gateway.hearing import BadAudio
 from torgo_gateway.speaking import Speech
-from torgo_gateway.web import MISSED, create_app
+from torgo_gateway.web import MISSED, create_app, forget
 
 
 class FakeEars:
@@ -52,7 +52,7 @@ def client(store):
 
 
 def ask(store, *, ears=None, brain=None, body=b"RIFF", record=None):
-    app = create_app(ears or FakeEars(), brain or FakeBrain(), FakeVoice(), store, record or (lambda **fields: None))
+    app = create_app(ears or FakeEars(), brain or FakeBrain(), FakeVoice(), store, record or forget)
     response = app.test_client().post("/ask", data=body)
     return response.status_code, [json.loads(line) for line in response.get_data(as_text=True).splitlines()]
 

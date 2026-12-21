@@ -31,6 +31,7 @@ from .hearing import BadAudio
 from .speaking import Speech, sentences
 
 LARGEST_RECORDING = 4 * 1024 * 1024  # about two minutes at 16 kHz mono
+BYTES_A_SECOND = 16_000 * 2  # torgo records 16 kHz mono 16-bit
 # What torgo says when Whisper hears nothing in the recording.
 MISSED = "Didn't catch that."
 
@@ -140,8 +141,7 @@ def create_app(
     @app.post("/ask")
     def ask() -> Response:
         recording = request.get_data()
-        # torgo records 16 kHz mono 16-bit: 32000 bytes a second.
-        hearing = {"recording_s": round(len(recording) / 32000, 1)}
+        hearing: dict[str, object] = {"recording_s": round(len(recording) / BYTES_A_SECOND, 1)}
         started = time.monotonic()
         try:
             heard = ears.hear(recording)

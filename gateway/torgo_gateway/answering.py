@@ -108,7 +108,7 @@ class Brain:
         context: Callable[[], Path | None] = _no_context,
         memory: Memory | None = None,
     ) -> None:
-        self.memory = memory or Memory()
+        self.memory = memory if memory is not None else Memory()
         self.model = model
         self.persona = persona
         self.timeout = timeout
