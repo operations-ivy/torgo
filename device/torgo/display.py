@@ -9,9 +9,19 @@ import queue
 import sys
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 Color = tuple[int, int, int]
+Box = tuple[int, int, int, int]
+
+
+def changed_box(previous: Image.Image | None, image: Image.Image) -> Box | None:
+    """The rectangle of `image` that differs from `previous` (left, top, right,
+    bottom, exclusive), all of it with no previous frame, None if nothing did.
+    """
+    if previous is None or previous.size != image.size:
+        return (0, 0, image.width, image.height)
+    return ImageChops.difference(previous, image).getbbox()
 
 
 class Whisplay:
@@ -26,6 +36,7 @@ class Whisplay:
         self._board = WhisplayBoard()
         self._led: Color | None = None
         self._backlight: int | None = None
+        self._shown: Image.Image | None = None
         # The driver calls back on its own thread; the daemon reads these
         # from its loop: True for pressed, False for released.
         self.button_events: queue.SimpleQueue[bool] = queue.SimpleQueue()
@@ -33,7 +44,16 @@ class Whisplay:
         self._board.on_button_release(lambda *_: self.button_events.put(False))
 
     def show(self, image: Image.Image) -> None:
-        self._board.draw_image(0, 0, image.width, image.height, self._to_rgb565(image))
+        """Send only what changed since the last frame, and nothing if nothing
+        did: the panel has no tearing sync, so the shorter the write the less
+        of a tear shows.
+        """
+        box = changed_box(self._shown, image)
+        self._shown = image
+        if box is None:
+            return
+        left, top, right, bottom = box
+        self._board.draw_image(left, top, right - left, bottom - top, self._to_rgb565(image.crop(box)))
 
     def led(self, color: Color | None) -> None:
         """Set the RGB LED; None turns it off."""

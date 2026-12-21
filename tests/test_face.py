@@ -123,3 +123,23 @@ def test_settings_load_from_yaml(tmp_path):
 def test_an_unknown_state_is_refused():
     with pytest.raises(ValueError):
         face.expression("grumpy")  # type: ignore[arg-type]
+
+
+def test_screen_caches_frames_without_afterglow():
+    screen = face.Screen(face.FaceSettings(afterglow=False))
+    frame = face.expression(State.IDLE, 3)
+    assert screen.draw(frame) is screen.draw(frame)
+
+
+def test_screen_cache_keys_on_whole_pixel_offsets():
+    screen = face.Screen(face.FaceSettings(afterglow=False))
+    frame = face.expression(State.IDLE, 3)
+    nudged = face.Expression(frame.grid, frame.accent, round(frame.bob) + 0.2, frame.sway, frame.brightness, frame.glyphs)
+    assert screen.draw(nudged) is screen.draw(frame)
+
+
+def test_screen_cache_is_bounded():
+    screen = face.Screen(face.FaceSettings(afterglow=False))
+    for tick in range(face.Screen.CACHE_FRAMES + 40):
+        screen.draw(face.Expression(face.expression(State.IDLE).grid, sway=tick))
+    assert len(screen._finished) == face.Screen.CACHE_FRAMES

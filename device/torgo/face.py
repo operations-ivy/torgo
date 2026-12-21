@@ -16,13 +16,15 @@ eyes and sways; surprised throws the eyes wide; puzzled squints one eye.
 `expression()` turns torgo's state (plus the animation tick, the voice's
 loudness, where it is looking, and a blink) into an `Expression`: a composed
 grid of art-pixels and where it floats. `Screen.draw()` renders that to the
-screen, scaled with no smoothing and finished with a soft CRT glow, a faint
-afterglow and a tube vignette.
+screen, scaled with no smoothing and finished with a soft CRT glow, an optional
+faint afterglow and a tube vignette.
 """
 
+import dataclasses
 import enum
 import functools
 import math
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -135,7 +137,9 @@ class Expression:
 @dataclass(frozen=True)
 class FaceSettings:
     glow: bool = True
-    afterglow: bool = True
+    # Off by default: each frame then depends only on its Expression, so
+    # finished frames can be cached (the Zero 2 W can't render ten a second).
+    afterglow: bool = False
 
 
 def load_settings(path: Path = SETTINGS_PATH) -> FaceSettings:
@@ -432,13 +436,20 @@ def _glow(lit: Image.Image, accent: str) -> Image.Image:
 
 
 class Screen:
-    """Draws frames, each keeping a faded copy of the last: the phosphor's afterglow."""
+    """Draws frames, each keeping a faded copy of the last: the phosphor's afterglow.
+
+    With no afterglow a frame depends only on its Expression, and the face
+    cycles through a small set of them (bob positions times moods), so
+    finished frames are cached: after the first lap a frame costs nothing.
+    """
 
     AFTERGLOW = 0.12  # a faint trail, kept low so the moving head does not smear
+    CACHE_FRAMES = 128  # about 26 MB at most (200 KB a frame); the face uses fewer
 
     def __init__(self, settings: FaceSettings | None = None) -> None:
         self.settings = settings or FaceSettings()
         self._last_lit: Image.Image | None = None
+        self._finished: OrderedDict[Expression, Image.Image] = OrderedDict()
 
     def _lit(self, frame: Expression) -> Image.Image:
         """Everything the screen lights this frame, on black: head and glyphs."""
@@ -452,17 +463,33 @@ class Screen:
             _stamp_glyph(lit, glyph)
         return lit
 
+    def _finish(self, shown: Image.Image, accent: str) -> Image.Image:
+        if self.settings.glow:
+            shown = _glow(shown, accent)
+        image = ImageChops.screen(Image.new("RGB", (WIDTH, HEIGHT), BACKGROUND), shown)
+        return ImageChops.multiply(image, _vignette())
+
     def draw(self, frame: Expression) -> Image.Image:
+        """The frame as the screen shows it. Read only: it may be cached."""
+        if not self.settings.afterglow:
+            # The screen shows offsets in whole pixels: key on those.
+            frame = dataclasses.replace(frame, bob=round(frame.bob), sway=round(frame.sway))
+            cached = self._finished.get(frame)
+            if cached is None:
+                cached = self._finish(self._lit(frame), frame.accent)
+                self._finished[frame] = cached
+                if len(self._finished) > self.CACHE_FRAMES:
+                    self._finished.popitem(last=False)
+            else:
+                self._finished.move_to_end(frame)
+            return cached
         lit = self._lit(frame)
         shown = lit
-        if self.settings.afterglow and self._last_lit is not None:
+        if self._last_lit is not None:
             fading = ImageEnhance.Brightness(self._last_lit).enhance(self.AFTERGLOW)
             shown = ImageChops.lighter(lit, fading)
         self._last_lit = lit
-        if self.settings.glow:
-            shown = _glow(shown, frame.accent)
-        image = ImageChops.screen(Image.new("RGB", (WIDTH, HEIGHT), BACKGROUND), shown)
-        return ImageChops.multiply(image, _vignette())
+        return self._finish(shown, frame.accent)
 
 
 def render(frame: Expression, settings: FaceSettings | None = None) -> Image.Image:
