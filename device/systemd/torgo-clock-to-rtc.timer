@@ -1,0 +1,11 @@
+# A timer, not After=time-sync.target: waiting for NTP would hold up the boot
+# for good whenever torgo has no Wi-Fi.
+[Unit]
+Description=torgo: keep the PiSugar's RTC on NTP time
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=6h
+
+[Install]
+WantedBy=timers.target

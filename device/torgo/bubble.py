@@ -30,6 +30,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from torgo.battery import Reading
+
 log = logging.getLogger("torgo")
 
 # The ESP32-C6's own USB serial port: one, whatever its serial number.
@@ -87,6 +89,8 @@ class Bubble:
     ) -> None:
         self._flashing = flashing
         self.touches: queue.SimpleQueue[bool] = queue.SimpleQueue()
+        # While a menu is up: the band each touch landed in (power.py).
+        self.choices: queue.SimpleQueue[int] = queue.SimpleQueue()
         self._rotation = rotation
         self._opener = opener
         self._clock = clock
@@ -128,10 +132,16 @@ class Bubble:
     def clear(self) -> None:
         self._send({"clear": True})
 
-    def show(self, state: str, backlight: int, now: float) -> None:
-        """The face's state, the backlight and which way up the screen is,
-        when they change or the bubble is new; and torgo's heartbeat."""
-        status = {"state": state, "backlight": backlight, "rotation": self._rotation}
+    def menu(self, items: list[str]) -> None:
+        """A menu in place of the text, a band an item; [] puts the text back."""
+        self._send({"menu": [ascii_text(item) for item in items]})
+
+    def show(self, state: str, backlight: int, now: float, battery: Reading | None = None) -> None:
+        """The face's state, the backlight, which way up the screen is and the
+        battery, when they change or the bubble is new; and torgo's heartbeat."""
+        status: dict[str, Any] = {"state": state, "backlight": backlight, "rotation": self._rotation}
+        if battery is not None:
+            status |= {"battery": battery.percent, "charging": battery.charging}
         with self._lock:
             fresh, self._fresh = self._fresh, False
         if fresh or status != self._shown:
@@ -221,6 +231,8 @@ class Bubble:
         match message.get("touch"):
             case "down":
                 self.touches.put(True)
+                if isinstance(item := message.get("item"), int):
+                    self.choices.put(item)
             case "up":
                 self.touches.put(False)
 

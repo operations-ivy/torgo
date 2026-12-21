@@ -15,8 +15,11 @@ daemon:
   asleep_backlight: 10
   # The gateway on bricktop: hold the button, speak, let go.
   gateway_url: https://torgo.brick.nozdormu.cloud
-  # The Whisplay's sound card, mic and speaker; plughw converts to 16 kHz mono.
+  # The microphone: the Whisplay's sound card; plughw converts to 16 kHz mono.
   audio_device: plughw:CARD=whisplaysound
+  # The speaker: the Whisplay's default device (dmix at 48 kHz), which resamples
+  # any voice; plughw would pass cori's 22050 Hz to the codec, which refuses it.
+  speaker_device: default
   # The speech bubble's screen, a quarter turn at a time clockwise from the
   # panel upright (0-3; Arduino_GFX's rotation). It sits on its side: 1. If
   # its text is upside down, try 3.

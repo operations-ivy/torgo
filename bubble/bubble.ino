@@ -12,12 +12,15 @@
 #include <Wire.h>
 #include <esp_lcd_touch_axs5106l.h>
 
+#include <string>
+#include <vector>
+
 #include "geometry.h"
 #include "layout.h"
 #include "terminus_fonts.h"
 #include "touch.h"
 
-constexpr const char *FIRMWARE_VERSION = "0.2.0";
+constexpr const char *FIRMWARE_VERSION = "0.4.1";
 
 // The board's wiring, from Waveshare's examples.
 constexpr int8_t PIN_LCD_DC = 15;
@@ -54,7 +57,14 @@ constexpr uint16_t COLOR_VIOLET = RGB565(0x9B, 0x60, 0xE4);
 // faint ring wasn't fuzzy enough).
 constexpr uint16_t COLOR_HALO_NEAR = RGB565(0x2E, 0x62, 0x74);
 constexpr uint16_t COLOR_HALO_FAR = RGB565(0x14, 0x2C, 0x35);
+// While torgo sleeps, the text goes a dark grey, unlit, and the backlight
+// dims as well (the user, 2026-12-18: dim it, then dimmer still; half the
+// face's sleeping grey, #3A4350).
+constexpr uint16_t COLOR_ASLEEP = RGB565(0x1C, 0x21, 0x28);
 constexpr int16_t HALO_REACH = 2;
+// The battery gauge: green, and red once only the last segment is left.
+constexpr uint16_t COLOR_GAUGE = RGB565(0x4C, 0xD9, 0x64);
+constexpr uint16_t COLOR_GAUGE_LOW = RGB565(0xE8, 0x3A, 0x3A);
 
 // Nothing on the screen but the text (the user, 2026-12-18): Terminus 20,
 // 10x21 cells, over the whole screen; where depends on the rotation
@@ -79,7 +89,7 @@ Typing typing;
 int row = 0;
 int column = 0;
 bool cursorDrawn = false;
-char previous = 0;  // the last character on this line, redrawn over the next one's glow
+std::vector<std::string> page;  // what's on the screen, a line each, to draw it again
 String state = "idle";
 uint32_t lastBeat = 0;
 uint32_t beats = 0;
@@ -88,6 +98,12 @@ bool overlong = false;
 // A finger held anywhere on the screen is torgo's talk button while the
 // bubble is connected: torgo records while it's down (README.md, "Serial").
 bubble::Hold hold;
+// A menu from torgo (its power menu): full-width bands, one an item, in place
+// of the text until torgo sends an empty one. A touch then says which band.
+std::vector<std::string> menu;
+// The battery, from torgo ("battery", "charging"); -1 until it says.
+int batteryPercent = -1;
+bool batteryCharging = false;
 
 // Waveshare's register setup for the JD9853 panel, as in their
 // 01_gfx_helloworld example (Apache-2.0).
@@ -195,7 +211,7 @@ void clearText() {
   // Wider all round than the cells: the glow reaches that far.
   gfx->fillRect(shape.textLeft - HALO_REACH, shape.textTop - HALO_REACH, shape.columns * CELL_WIDTH + 2 * HALO_REACH,
                 shape.rows * CELL_HEIGHT + 2 * HALO_REACH, COLOR_BLACK);
-  previous = 0;
+  page.assign(shape.rows, std::string());
   row = 0;
   column = 0;
   cursorDrawn = false;
@@ -217,12 +233,64 @@ void drawCursor(uint16_t color) {
   }
 }
 
+bool asleep() { return state == "sleeping"; }
+
+// The glow around a character, the far ring then the near one.
+void drawGlow(char character, int16_t left, int16_t baseline) {
+  constexpr int8_t FAR[][2] = {{-2, 0}, {2, 0}, {0, -2}, {0, 2}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
+  constexpr int8_t NEAR[][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+  gfx->setTextColor(COLOR_HALO_FAR);
+  for (const auto &offset : FAR) {
+    gfx->setCursor(left + offset[0], baseline + offset[1]);
+    gfx->write(static_cast<uint8_t>(character));
+  }
+  gfx->setTextColor(COLOR_HALO_NEAR);
+  for (const auto &offset : NEAR) {
+    gfx->setCursor(left + offset[0], baseline + offset[1]);
+    gfx->write(static_cast<uint8_t>(character));
+  }
+}
+
+void drawCharacter(char character, int16_t left, int16_t baseline) {
+  gfx->setTextColor(asleep() ? COLOR_ASLEEP : COLOR_TEXT);
+  gfx->setCursor(left, baseline);
+  gfx->write(static_cast<uint8_t>(character));
+}
+
+int16_t baselineOf(int cellRow) { return cellY(cellRow) + Terminus20Ascent; }
+
+// Everything on the page again, lit or asleep: every glow first, then every
+// character, so no glow lands on a character.
+void redrawPage() {
+  gfx->fillRect(shape.textLeft - HALO_REACH, shape.textTop - HALO_REACH, shape.columns * CELL_WIDTH + 2 * HALO_REACH,
+                shape.rows * CELL_HEIGHT + 2 * HALO_REACH, COLOR_BLACK);
+  cursorDrawn = false;
+  gfx->setFont(&Terminus20);
+  for (bool glow : {true, false}) {
+    if (glow && asleep()) {
+      continue;
+    }
+    for (int line = 0; line < static_cast<int>(page.size()); ++line) {
+      for (int cell = 0; cell < static_cast<int>(page[line].size()); ++cell) {
+        char character = page[line][cell];
+        if (character == ' ') {
+          continue;
+        }
+        if (glow) {
+          drawGlow(character, cellX(cell), baselineOf(line));
+        } else {
+          drawCharacter(character, cellX(cell), baselineOf(line));
+        }
+      }
+    }
+  }
+}
+
 void put(char character) {
   eraseCursor();
   if (character == '\n') {
     ++row;
     column = 0;
-    previous = 0;
     return;
   }
   if (row >= shape.rows) {  // the page is full: a new one
@@ -230,31 +298,16 @@ void put(char character) {
   }
   gfx->setFont(&Terminus20);
   int16_t left = cellX(column);
-  int16_t baseline = cellY(row) + Terminus20Ascent;
-  if (character != ' ') {
-    // The glow first, the far ring then the near one, then the character.
-    constexpr int8_t FAR[][2] = {{-2, 0}, {2, 0}, {0, -2}, {0, 2}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
-    constexpr int8_t NEAR[][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
-    gfx->setTextColor(COLOR_HALO_FAR);
-    for (const auto &offset : FAR) {
-      gfx->setCursor(left + offset[0], baseline + offset[1]);
-      gfx->write(static_cast<uint8_t>(character));
-    }
-    gfx->setTextColor(COLOR_HALO_NEAR);
-    for (const auto &offset : NEAR) {
-      gfx->setCursor(left + offset[0], baseline + offset[1]);
-      gfx->write(static_cast<uint8_t>(character));
+  int16_t baseline = baselineOf(row);
+  if (character != ' ' && !asleep()) {
+    drawGlow(character, left, baseline);
+    if (column > 0 && page[row].back() != ' ') {
+      // This glow reaches into the last character's cell: put it back on top.
+      drawCharacter(page[row].back(), cellX(column - 1), baseline);
     }
   }
-  gfx->setTextColor(COLOR_TEXT);
-  if (previous != 0 && previous != ' ' && column > 0) {
-    // This glow reaches into the last character's cell: put it back on top.
-    gfx->setCursor(cellX(column - 1), baseline);
-    gfx->write(static_cast<uint8_t>(previous));
-  }
-  gfx->setCursor(left, baseline);
-  gfx->write(static_cast<uint8_t>(character));
-  previous = character;
+  drawCharacter(character, left, baseline);
+  page[row].push_back(character);
   ++column;
 }
 
@@ -282,7 +335,7 @@ void type(uint32_t now) {
 void blink(uint32_t now) {
   bool on = typingNow() || (now / BLINK_MS) % 2 == 0;
   if (on && !cursorDrawn) {
-    drawCursor(state == "thinking" ? COLOR_VIOLET : COLOR_CYAN);
+    drawCursor(asleep() ? COLOR_ASLEEP : state == "thinking" ? COLOR_VIOLET : COLOR_CYAN);
   } else if (!on && cursorDrawn) {
     eraseCursor();
   }
@@ -306,13 +359,93 @@ void sendHello() {
   has.add("screen");
   has.add("backlight");
   has.add("touch");
+  has.add("menu");
+  has.add("battery");
   send(message);
 }
 
-void sendTouch(bool down) {
+void sendTouch(bool down, int item = -1) {
   JsonDocument message;
   message["touch"] = down ? "down" : "up";
+  if (item >= 0) {
+    message["item"] = item;
+  }
   send(message);
+}
+
+// The menu: each item a band, outlined, its label centred and lit like the
+// text. torgo decides what a tap on one means.
+void drawMenu() {
+  gfx->fillScreen(COLOR_BLACK);
+  cursorDrawn = false;
+  int count = static_cast<int>(menu.size());
+  int16_t bandHeight = gfx->height() / count;
+  gfx->setFont(&Terminus20);
+  for (int item = 0; item < count; ++item) {
+    int16_t top = item * bandHeight;
+    gfx->drawRoundRect(bubble::MARGIN, top + bubble::MARGIN, gfx->width() - 2 * bubble::MARGIN,
+                       bandHeight - 2 * bubble::MARGIN, 8, COLOR_CYAN);
+    std::string label = bubble::ascii(menu[item].c_str());
+    if (static_cast<int>(label.size()) > shape.columns) {
+      label.resize(shape.columns);
+    }
+    int16_t left = (gfx->width() - static_cast<int16_t>(label.size()) * CELL_WIDTH) / 2;
+    int16_t baseline = top + (bandHeight - CELL_HEIGHT) / 2 + Terminus20Ascent;
+    for (bool glow : {true, false}) {
+      for (size_t cell = 0; cell < label.size(); ++cell) {
+        if (label[cell] == ' ') {
+          continue;
+        }
+        int16_t at = left + static_cast<int16_t>(cell) * CELL_WIDTH;
+        if (glow) {
+          drawGlow(label[cell], at, baseline);
+        } else {
+          gfx->setTextColor(COLOR_TEXT);
+          gfx->setCursor(at, baseline);
+          gfx->write(static_cast<uint8_t>(label[cell]));
+        }
+      }
+    }
+  }
+}
+
+// The battery gauge down the right edge: GAUGE_SEGMENTS stacked, lit from the
+// bottom. Not drawn under a menu, or before torgo has said.
+void drawGauge() {
+  if (!menu.empty() || batteryPercent < 0) {
+    return;
+  }
+  int16_t left = gfx->width() - bubble::MARGIN - bubble::GAUGE_WIDTH;
+  int16_t top = bubble::MARGIN;
+  int16_t pitch = (gfx->height() - 2 * bubble::MARGIN) / bubble::GAUGE_SEGMENTS;
+  int lit = bubble::segmentsLit(batteryPercent);
+  uint16_t color = asleep() ? COLOR_ASLEEP : lit <= 1 ? COLOR_GAUGE_LOW : COLOR_GAUGE;
+  for (int segment = 0; segment < bubble::GAUGE_SEGMENTS; ++segment) {
+    // Segment 0 is the bottom one.
+    int16_t y = top + (bubble::GAUGE_SEGMENTS - 1 - segment) * pitch;
+    gfx->fillRect(left, y, bubble::GAUGE_WIDTH, pitch - 3, COLOR_BLACK);
+    if (segment < lit) {
+      gfx->fillRect(left, y, bubble::GAUGE_WIDTH, pitch - 3, color);
+    } else {
+      gfx->drawRect(left, y, bubble::GAUGE_WIDTH, pitch - 3, COLOR_HALO_FAR);
+    }
+  }
+}
+
+void setMenu(JsonArray items) {
+  menu.clear();
+  for (JsonVariant item : items) {
+    if (item.is<const char *>()) {
+      menu.emplace_back(item.as<const char *>());
+    }
+  }
+  if (menu.empty()) {
+    gfx->fillScreen(COLOR_BLACK);
+    redrawPage();  // the text as it was
+    drawGauge();
+  } else {
+    drawMenu();
+  }
 }
 
 // Waveshare's library sets this from the chip's interrupt and reads the chip
@@ -324,14 +457,20 @@ void readTouch(uint32_t now) {
   bsp_touch_read();
   touch_data_t points;
   bubble::Report report = bubble::Report::NONE;
-  if (bsp_touch_get_coordinates(&points)) {
+  bool touching = bsp_touch_get_coordinates(&points);
+  if (touching) {
     report = bubble::Report::TOUCHING;
   } else if (reported) {
     report = bubble::Report::LIFTED;  // the chip answered: no finger
   }
   switch (hold.update(report, now)) {
     case bubble::Change::DOWN:
-      sendTouch(true);
+      if (touching && !menu.empty()) {
+        sendTouch(true, bubble::bandAt(points.coords[0].x, points.coords[0].y, rotation, PANEL_WIDTH, PANEL_HEIGHT,
+                                       static_cast<int>(menu.size())));
+      } else {
+        sendTouch(true);
+      }
       break;
     case bubble::Change::UP:
       sendTouch(false);
@@ -372,6 +511,7 @@ void setRotation(uint8_t turned) {
   typing = Typing();
   gfx->fillScreen(COLOR_BLACK);
   clearText();
+  drawGauge();
 }
 
 void handle(const String &line, uint32_t now) {
@@ -396,12 +536,29 @@ void handle(const String &line, uint32_t now) {
   if (message["state"].is<const char *>()) {
     String next = message["state"].as<const char *>();
     if (next != state) {
-      state = next;
+      bool wasAsleep = asleep();
       eraseCursor();  // it comes back in the state's colour
+      state = next;
+      if (asleep() != wasAsleep) {
+        redrawPage();  // dimmed for sleep, lit again on waking
+        drawGauge();
+      }
     }
   }
   if (message["backlight"].is<int>()) {
     setBacklight(message["backlight"].as<int>());
+  }
+  if (message["battery"].is<int>()) {
+    int percent = constrain(message["battery"].as<int>(), 0, 100);
+    bool charging = message["charging"] | false;
+    if (percent != batteryPercent || charging != batteryCharging) {
+      batteryPercent = percent;
+      batteryCharging = charging;
+      drawGauge();
+    }
+  }
+  if (message["menu"].is<JsonArray>()) {
+    setMenu(message["menu"].as<JsonArray>());
   }
 }
 
@@ -434,8 +591,8 @@ void setup() {
   }
   lcd_reg_init();
   ledcAttach(PIN_LCD_BACKLIGHT, 5000, 10);
-  // Where on the screen a finger is doesn't matter (anywhere is the talk
-  // button), so the touch layer stays upright whatever the rotation.
+  // The touch layer stays upright whatever the rotation: anywhere is the
+  // talk button, and bubble::bandAt turns a menu's touches itself.
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
   bsp_touch_init(&Wire, PIN_TOUCH_RST, PIN_TOUCH_INT, 0, PANEL_WIDTH, PANEL_HEIGHT);
   setRotation(DEFAULT_ROTATION);
@@ -448,8 +605,10 @@ void loop() {
   uint32_t now = millis();
   readSerial(now);
   readTouch(now);
-  type(now);
-  blink(now);
+  if (menu.empty()) {  // the menu covers the text: it waits until it closes
+    type(now);
+    blink(now);
+  }
   if (now - lastBeat >= BEAT_MS) {
     lastBeat = now;
     sendBeat();

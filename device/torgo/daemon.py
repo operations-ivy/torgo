@@ -43,6 +43,9 @@ from torgo.conversation import (
 )
 from torgo.face import State
 from torgo.mood import Mood
+from torgo.battery import Battery, Reading
+from torgo.metrics import Textfile
+from torgo.power import PowerMenu
 
 log = logging.getLogger("torgo")
 
@@ -68,11 +71,13 @@ class Talk(Protocol):
 
 class Bubble(Protocol):
     touches: queue.SimpleQueue[bool]
+    choices: queue.SimpleQueue[int]
 
     def connected(self, now: float) -> bool: ...
     def say(self, text: str, seconds: float) -> None: ...
     def clear(self) -> None: ...
-    def show(self, state: str, backlight: int, now: float) -> None: ...
+    def menu(self, items: list[str]) -> None: ...
+    def show(self, state: str, backlight: int, now: float, battery: Reading | None = None) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -81,9 +86,13 @@ class DaemonSettings:
     sleep_after_minutes: float = 10.0
     backlight: int = 80
     asleep_backlight: int = 10
-    # The gateway on bricktop, and the Whisplay's sound card for the mic and speaker.
+    # The gateway on bricktop, and the Whisplay's sound card: the mic straight
+    # from the card at 16 kHz, the speaker through the Whisplay's default
+    # device, which resamples any voice to the card's 48 kHz (plughw passes
+    # 22050 Hz on, and the codec refuses it).
     gateway_url: str = "https://torgo.brick.nozdormu.cloud"
     audio_device: str = "plughw:CARD=whisplaysound"
+    speaker_device: str = "default"
     bubble_rotation: int = 1
     keystroke_volume: int = 8
 
@@ -104,6 +113,7 @@ def load_settings(path: Path = face.SETTINGS_PATH) -> DaemonSettings:
             asleep_backlight=int(section.get("asleep_backlight", defaults.asleep_backlight)),
             gateway_url=str(section.get("gateway_url", defaults.gateway_url)),
             audio_device=str(section.get("audio_device", defaults.audio_device)),
+            speaker_device=str(section.get("speaker_device", defaults.speaker_device)),
             bubble_rotation=int(section.get("bubble_rotation", defaults.bubble_rotation)) % 4,
             keystroke_volume=max(0, min(100, int(section.get("keystroke_volume", defaults.keystroke_volume)))),
         )
@@ -160,6 +170,9 @@ def run(
     screen: face.Screen,
     talk: Talk | None = None,
     bubble: Bubble | None = None,
+    power: PowerMenu | None = None,
+    battery: Battery | None = None,
+    textfile: Textfile | None = None,
     *,
     stopping: Callable[[], bool],
     clock: Callable[[], float] = time.monotonic,
@@ -182,11 +195,21 @@ def run(
         if pressed_at is not None and by_touch != touch:
             # The bubble came or went mid-press: that press is over.
             pressed_at = _press(False, pressed_at, talk, mood, started)
+        # Menu picks count only while the menu is up: any others are dropped.
+        picks = list(_drain(bubble.choices)) if bubble is not None else []
+        if power is not None and power.open:
+            # The menu has the bubble's touches; the Whisplay's button still talks.
+            for item in picks:
+                power.choose(item, started)
+            power.tick(started)
+            touches = []
         for pressed in touches if touch else buttons:
             if pressed and bubble is not None:
                 bubble.clear()  # a new question
             pressed_at = _press(pressed, pressed_at, talk, mood, started)
             by_touch = touch
+            if touch and power is not None and power.press(pressed, started):
+                break  # the menu is open: the rest of these touches are its
         mood.update(started)
         if mood.state is not shown:
             log.info("face: %s", mood.state.value)
@@ -198,7 +221,9 @@ def run(
         display.led(mood.led())
         display.backlight(mood.backlight())
         if bubble is not None:
-            bubble.show(mood.state.value, mood.backlight(), started)
+            bubble.show(mood.state.value, mood.backlight(), started, battery.reading if battery is not None else None)
+        if textfile is not None:
+            textfile.update(mood.state, mood.backlight(), touch, started)
         tick += 1
         frame_time = 1 / (ASLEEP_FPS if mood.state is State.SLEEPING else AWAKE_FPS)
         pause(max(0.0, frame_time - (clock() - started)))
@@ -223,13 +248,27 @@ def main() -> None:
     bubble = SpeechBubble(rotation=settings.bubble_rotation)
     keystrokes = Keystrokes(settings.keystroke_volume / 100, typing=lambda: bubble.connected(time.monotonic()))
     talk = Conversation(
-        Recorder(settings.audio_device), Gateway(settings.gateway_url), Player(settings.audio_device), keystrokes
+        Recorder(settings.audio_device), Gateway(settings.gateway_url), Player(settings.speaker_device), keystrokes
     )
+    power = PowerMenu(show=bubble.menu)
+    battery = Battery()
+    battery.start()
     bubble.start()
     log.info("torgo's face is up, asking %s", settings.gateway_url)
     try:
-        run(display, mood, face.Screen(face.load_settings()), talk, bubble, stopping=stop.is_set)
+        run(
+            display,
+            mood,
+            face.Screen(face.load_settings()),
+            talk,
+            bubble,
+            power,
+            battery,
+            Textfile(),
+            stopping=stop.is_set,
+        )
     finally:
+        battery.stop()
         bubble.stop()
         display.close()
         log.info("torgo's face is down")

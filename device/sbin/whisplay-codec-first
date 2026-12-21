@@ -1,0 +1,27 @@
+#!/bin/sh
+# Run before pisugar-server starts polling (its ExecStartPre): make sure the
+# Whisplay's ES8389 codec has its driver. The codec and the PiSugar 3 share
+# I2C bus 1, and at boot the codec's probe can lose to the PiSugar's polling:
+# one failed register write and the driver gives up until the next boot,
+# leaving torgo with no sound card. On a quiet bus a re-bind always works.
+codec=/sys/bus/i2c/devices/1-0010
+driver=/sys/bus/i2c/drivers/whisplay
+
+[ -e "$codec" ] || exit 0  # no Whisplay on this boot: nothing to wait for
+
+# Give the module up to 20 s to load and make its own attempt.
+for second in $(seq 1 20); do
+    [ -e "$codec/driver" ] && exit 0
+    sleep 1
+done
+
+for attempt in 1 2 3; do
+    [ -e "$driver/bind" ] && echo 1-0010 > "$driver/bind" 2>/dev/null
+    sleep 2
+    if [ -e "$codec/driver" ]; then
+        echo "whisplay-codec-first: codec bound on attempt $attempt"
+        exit 0
+    fi
+done
+echo "whisplay-codec-first: codec still unbound; starting pisugar-server anyway" >&2
+exit 0
