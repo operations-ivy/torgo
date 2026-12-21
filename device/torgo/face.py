@@ -1,27 +1,30 @@
-"""torgo's face on the Whisplay's 240x280 screen: glowing vector lines.
+"""torgo's face on the Whisplay's 240x280 screen: a pixel-art floating head.
 
-The look is a vector arcade screen gone pixel art, in the homelab's Retro
-CRT colors: the shapes are vector lines, drawn two big pixels thick on a
-120x140 grid of 2 px pixels with no smoothing, with a blocky glow, a faint
-afterglow from the last frame, and a seam between the big pixels.
+Torgo is a small caretaker who keeps an eye on the place while the Master is
+away, and he happens to look like a certain gold-skinned android. The screen
+shows just his head, drawn as chunky 8-bit pixels on torgo's dark Retro-CRT
+background, hovering with a gentle up-and-down bob as if it floats in the
+glass. There are no shoulders and no text: the answer goes to the ESP32's
+speech bubble.
 
-The character is drawn in kaomoji: a ( ) frame, two glyph eyes and a wide
-mouth, one mood a state. Idle is (◕‿‿◕) and blinks, and now and then puts
-its shades on (⌐■_■); listening watches ( ⚆⚆ ) with the eyes following the
-tilt; thinking turns its eyes (✜‿‿✜); speaking opens the mouth with the
-voice (◕◡◡◕); an error is (☓‿‿☓), low battery (≖__≖), asleep (⇀‿‿↼),
-dizzy spins the eyes and surprised is (°▃▃°). The face never shows text:
-the answer goes to the ESP32's speech bubble.
+One mood a state. Idle hovers and blinks; listening and thinking tint the
+eyes (ice, then violet) and the gaze follows the tilt or scans; speaking opens
+the mouth with the voice; an error crosses the eyes; low battery goes heavy
+lidded and dim; asleep shuts the eyes and drifts a Z or two; dizzy rolls the
+eyes and sways; surprised throws the eyes wide; puzzled squints one eye.
 
 `expression()` turns torgo's state (plus the animation tick, the voice's
-loudness and where it's looking) into strokes, in pixels; `Screen.draw()`
-renders them.
+loudness, where it is looking, and a blink) into an `Expression`: a composed
+grid of art-pixels and where it floats. `Screen.draw()` renders that to the
+screen, scaled with no smoothing and finished with a soft CRT glow, an optional
+faint afterglow and a tube vignette.
 """
 
+import dataclasses
 import enum
 import functools
 import math
-from collections.abc import Callable, Iterable
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -31,54 +34,72 @@ from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter
 
 WIDTH = 240
 HEIGHT = 280
-# The size of one of the face's big pixels, in screen pixels.
-PIXEL = 2
-GRID_SIZE = (WIDTH // PIXEL, HEIGHT // PIXEL)
-# How many big pixels wide the beam draws its lines.
-LINE_PIXELS = 2
 
-# The speech bubble's palette (bubble/bubble.ino), so the two screens match
-# (the user, 2026-12-18); it is the brightest of the Retro CRT theme's
-# (homelab-context docs/theme.md). The background is the bubble's scanline
-# tint, so the shades' glass can be its black and still read as darker.
+# The head is authored as a grid of art-pixels and blown up CELL screen pixels
+# each, with no smoothing, so it stays blocky. 24 x 26 at CELL 9 is 216 x 234:
+# the head fills most of the 240 x 280 screen, with room to bob.
+CELL = 9
+GRID_COLUMNS = 24
+GRID_ROWS = 26
+HEAD_WIDTH = GRID_COLUMNS * CELL
+HEAD_HEIGHT = GRID_ROWS * CELL
+# Where the head floats at rest: centred across, a little high so the bob and
+# the drifting Zs have room above it.
+HEAD_LEFT = (WIDTH - HEAD_WIDTH) // 2
+HEAD_TOP = (HEIGHT - HEAD_HEIGHT) // 2
+
+# The bob: a gentle hover, a few screen pixels each way, once every BOB_TICKS
+# frames (about five seconds at ten frames a second). Kept small and slow: the
+# head is redrawn only on frames where it moves a whole pixel, and with no
+# tearing sync on the panel each of those can show a tear.
+BOB_PIXELS = 3.0
+BOB_TICKS = 50
+# Asleep, the head sinks a little and drifts on its own slow, shallow bob.
+SLEEP_BOB_PIXELS = 3.0
+SLEEP_BOB_TICKS = 50
+SLEEP_SINK = 3.0
+
+# The palette. The background is torgo's Retro-CRT tint (homelab-context
+# docs/theme.md), matching the ESP32 bubble; on it sit Data's colours: pale
+# gold skin, near-black swept hair, and gold eyes. 'Y' is the iris: it is left
+# to the renderer, which fills it with the state's accent colour.
 BACKGROUND = "#0c1018"
-GLASS = "#000000"
-TEXT = "#5fc4e8"  # the bubble's cyan outline
-BRIGHT = "#d4e3f5"  # the bubble's text
-DIM = "#3a4350"
-BLUE = "#8adcf5"  # the bubble's ice
-VIOLET = "#9b60e4"
-WARN = "#8fd4bd"  # the bubble's mint
-ERROR = "#e07a90"  # the bubble's pink
-# The beam switched off: a line drawn in it cuts a gap in a lit shape.
-UNLIT = "black"
+HAIR = "#181822"
+HAIR_LIGHT = "#2e2e3a"
+SKIN = "#ddc68a"
+SKIN_SHADOW = "#b89e65"
+SKIN_EDGE = "#967e4e"
+BROW = "#4a3a28"
+SCLERA = "#f4eed6"
+PUPIL = "#1e1c18"
+GLINT = "#fff8d2"
+MOUTH = "#8a5750"
 
-# The face's layout, in pixels: a ( ) frame across nearly the whole width.
-FACE_CENTRE = (120.0, 112.0)
-BRACKET_RADII = (106.0, 118.0)
-BRACKET_SWEEP = 34.0  # degrees each way from the middle
-LEFT_EYE = (76.0, 98.0)
-RIGHT_EYE = (164.0, 98.0)
-EYE_RADIUS = 28.0
-MOUTH = (120.0, 158.0)
-MOUTH_HALF_WIDTH = 34.0
-# Idle puts its shades on for COOL_FOR ticks out of every COOL_EVERY
-# (about 4 s a minute, at about 10 frames a second).
-COOL_EVERY = 600
-COOL_FOR = 40
+# Accents, reused for the iris and the glow, from the bubble's Retro-CRT
+# palette. Gold is the resting eye; the rest mark the mood.
+GOLD = "#e8c45a"
+ICE = "#8adcf5"
+VIOLET = "#9b60e4"
+MINT = "#8fd4bd"
+PINK = "#e07a90"
+BRIGHT = "#d4e3f5"
+DIM = "#5a5a52"
+
+PALETTE: dict[str, str | None] = {
+    "K": HAIR,
+    "k": HAIR_LIGHT,
+    "S": SKIN,
+    "s": SKIN_SHADOW,
+    "o": SKIN_EDGE,
+    "B": BROW,
+    "W": SCLERA,
+    "P": PUPIL,
+    "g": GLINT,
+    "M": MOUTH,
+    "Y": None,  # the iris: filled with the frame's accent
+}
 
 SETTINGS_PATH = Path(__file__).resolve().parent.parent / "settings.yaml"
-
-Point = tuple[float, float]
-
-
-class Box(NamedTuple):
-    """A rectangle in pixels; right and bottom are exclusive."""
-
-    left: float
-    top: float
-    right: float
-    bottom: float
 
 
 class State(enum.StrEnum):
@@ -94,40 +115,37 @@ class State(enum.StrEnum):
     PUZZLED = "puzzled"
 
 
-@dataclass(frozen=True)
-class Stroke:
-    """A line through points, in pixels; closed strokes can be filled."""
+Point = tuple[float, float]
 
-    points: tuple[Point, ...]
-    color: str = TEXT
-    closed: bool = False
-    fill: str | None = None
-    # A true circle, drawn as one: the points are its outline, for bounds.
-    circle: bool = False
 
-    def bounds(self) -> Box:
-        """The smallest box around the stroke's points."""
-        across = [x for x, _ in self.points]
-        down = [y for _, y in self.points]
-        return Box(min(across), min(down), max(across), max(down))
+class Glyph(NamedTuple):
+    """A small sprite drawn over the head, in screen pixels (the drifting Zs)."""
 
-    def box(self) -> Box:
-        """Where the stroke can land on screen: a big pixel's slack each way."""
-        left, top, right, bottom = self.bounds()
-        return Box(left - PIXEL, top - PIXEL, right + PIXEL, bottom + PIXEL)
+    rows: tuple[str, ...]
+    left: int
+    top: int
+    color: str
+    cell: int
 
 
 @dataclass(frozen=True)
 class Expression:
-    """What the face shows in one frame."""
+    """What the face shows in one frame: the head grid and where it floats."""
 
-    strokes: tuple[Stroke, ...] = ()
+    grid: tuple[str, ...] = ()
+    accent: str = GOLD
+    bob: float = 0.0  # vertical offset of the head, in screen pixels
+    sway: float = 0.0  # horizontal offset of the head, in screen pixels
+    brightness: float = 1.0  # dims the head for low battery and sleep
+    glyphs: tuple[Glyph, ...] = ()
 
 
 @dataclass(frozen=True)
 class FaceSettings:
     glow: bool = True
-    afterglow: bool = True
+    # Off by default: each frame then depends only on its Expression, so
+    # finished frames can be cached (the Zero 2 W can't render ten a second).
+    afterglow: bool = False
 
 
 def load_settings(path: Path = SETTINGS_PATH) -> FaceSettings:
@@ -141,227 +159,138 @@ def load_settings(path: Path = SETTINGS_PATH) -> FaceSettings:
     )
 
 
-# Geometry. Angles are in degrees, clockwise from three o'clock (y grows down).
+# The head, at rest, with no eyes or mouth: those are painted on per state so
+# one base serves every mood. Hair swept back off a high forehead with a faint
+# widow's peak and receded temples; a gold face narrowing to a floating chin.
+_HEAD_BLANK: tuple[str, ...] = (
+    "........KKKKKKKK........",  # 0
+    "......KKKKKKKKKKKK......",  # 1
+    ".....KKKKKKKKKKKKKK.....",  # 2
+    "....KKKKKKKKKKKKKKKK....",  # 3
+    "...KKKKKKKKKKKKKKKKKK...",  # 4
+    "..KKKKKKKKKKKKKKKKKKKK..",  # 5
+    "..KKKKKKKKKKKKKKKKKKKK..",  # 6
+    "..KKKSSSSSKKKKSSSSSKKK..",  # 7  receded temples, centre peak
+    "..KKSSSSSSSKKSSSSSSSKK..",  # 8
+    "..KKSSSSSSSSSSSSSSSSKK..",  # 9
+    "..KKSSSSSSSSSSSSSSSSKK..",  # 10
+    "..KKsSSSSSSSSSSSSSSsKK..",  # 11
+    "..KKSSBBBBSSSSBBBBSSKK..",  # 12  brows
+    "..KKSSSSSSSSSSSSSSSSKK..",  # 13
+    "..KKSSSSSSSSSSSSSSSSKK..",  # 14  eye rows 14-16
+    "..KKSSSSSSSSSSSSSSSSKK..",  # 15
+    "..KKSSSSSSSSSSSSSSSSKK..",  # 16
+    "..KKKSSSSSSSoSSSSSSKKK..",  # 17  nose tip
+    "..KKKSSSSSSSsSSSSSSKKK..",  # 18  nose base
+    "..KKKSSSSSSSSSSSSSSKKK..",  # 19  mouth rows 19-21
+    "...KSSSSSSSSSSSSSSSK....",  # 20
+    "...KsSSSSSSSSSSSSSsK....",  # 21
+    "....oSSSSSSSSSSSSSo.....",  # 22  jaw
+    ".....oSSSSSSSSSSo.......",  # 23
+    ".......oSSSSSSo.........",  # 24  chin
+    "........oSSSSo..........",  # 25
+)
+
+# Each eye is a 4-wide, 3-tall sprite; the two sit at these left columns, with
+# their top at EYE_TOP. The mouth is painted on row MOUTH_ROW.
+EYE_TOP = 14
+LEFT_EYE_COLUMN = 6
+RIGHT_EYE_COLUMN = 14
+MOUTH_ROW = 20
+MOUTH_LEFT = 9
+MOUTH_RIGHT = 14  # inclusive
 
 
-def _arc(
-    centre: Point,
-    radii: tuple[float, float],
-    start: float = 0.0,
-    end: float = 360.0,
-    steps: int = 32,
-) -> tuple[Point, ...]:
-    centre_x, centre_y = centre
-    radius_x, radius_y = radii
-    points = []
-    for step in range(steps + 1):
-        angle = math.radians(start + (end - start) * step / steps)
-        points.append((centre_x + radius_x * math.cos(angle), centre_y + radius_y * math.sin(angle)))
-    return tuple(points)
+class EyeStyle(enum.Enum):
+    OPEN = enum.auto()  # gold iris, pupil, glint; the gaze moves the pupil
+    SHUT = enum.auto()  # a blink or sleep: a lid line across
+    TIRED = enum.auto()  # a heavy lid, half the eye under it
+    WIDE = enum.auto()  # iris thrown open, brows up
+    CROSS = enum.auto()  # an x, for an error
 
 
-def _rotate(points: Iterable[Point], centre: Point, degrees: float) -> tuple[Point, ...]:
-    centre_x, centre_y = centre
-    turn = math.radians(degrees)
-    cosine, sine = math.cos(turn), math.sin(turn)
-    return tuple(
-        (
-            centre_x + (x - centre_x) * cosine - (y - centre_y) * sine,
-            centre_y + (x - centre_x) * sine + (y - centre_y) * cosine,
-        )
-        for x, y in points
-    )
+def _blank_grid() -> list[list[str]]:
+    return [list(row) for row in _HEAD_BLANK]
 
 
-# The parts of the face. Each eye and mouth is a kaomoji glyph drawn as
-# glowing lines: ◕ ⚆ ✜ ☓ ° ≖ ⇀↼ ■ for eyes, ‿‿ __ ◡◡ ▃▃ for mouths.
-
-Eye = Callable[[Point, str], tuple[Stroke, ...]]
-
-
-def _bracket(side: int, color: str = DIM) -> Stroke:
-    """One of the face's ( ) brackets: side -1 is the left one, 1 the right."""
-    start = 180.0 - BRACKET_SWEEP if side < 0 else -BRACKET_SWEEP
-    end = 180.0 + BRACKET_SWEEP if side < 0 else BRACKET_SWEEP
-    return Stroke(_arc(FACE_CENTRE, BRACKET_RADII, start, end, steps=16), color)
+def _put(grid: list[list[str]], column: int, row: int, char: str) -> None:
+    if 0 <= row < GRID_ROWS and 0 <= column < GRID_COLUMNS:
+        grid[row][column] = char
 
 
-def _brackets(color: str = DIM) -> tuple[Stroke, ...]:
-    return (_bracket(-1, color), _bracket(1, color))
+def _paint_eye(
+    grid: list[list[str]],
+    left_column: int,
+    style: EyeStyle,
+    gaze: Point,
+) -> None:
+    """Draw one 4x3 eye at left_column, EYE_TOP, in the given style."""
+    top = EYE_TOP
+    if style is EyeStyle.SHUT:
+        for column in range(4):
+            _put(grid, left_column + column, top + 1, "B")
+        return
+    if style is EyeStyle.CROSS:
+        for offset in range(3):
+            _put(grid, left_column + offset, top + offset, "K")
+            _put(grid, left_column + 3 - offset, top + offset, "K")
+        return
+    if style is EyeStyle.TIRED:
+        for column in range(4):
+            _put(grid, left_column + column, top, "B")  # heavy lid
+        _put(grid, left_column + 1, top + 1, "Y")
+        _put(grid, left_column + 2, top + 1, "Y")
+        _put(grid, left_column + 1, top + 2, "W")
+        _put(grid, left_column + 2, top + 2, "W")
+        return
+    # OPEN and WIDE: sclera box, a two-pixel iris, a pupil and a glint. The
+    # gaze slides the pupil within the eye (-1..1 each way).
+    for column, char in enumerate("WWWW" if style is EyeStyle.WIDE else "SWWS"):
+        _put(grid, left_column + column, top, char)
+    for column, char in enumerate("WYYW"):
+        _put(grid, left_column + column, top + 1, char)
+    pupil_column = left_column + 1 + round(max(-1.0, min(1.0, gaze[0])))
+    pupil_column = max(left_column, min(left_column + 2, pupil_column))
+    for column in range(4):
+        _put(grid, left_column + column, top + 2, "W")
+    if style is EyeStyle.WIDE:
+        _put(grid, left_column + 1, top + 2, "P")
+        _put(grid, left_column + 2, top + 2, "P")
+    else:
+        _put(grid, pupil_column, top + 2, "P")
+        _put(grid, pupil_column + 1, top + 2, "g")
 
 
-def _rectangle(left: float, top: float, right: float, bottom: float) -> tuple[Point, ...]:
-    return ((left, top), (right, top), (right, bottom), (left, bottom))
+def _paint_eyes(grid: list[list[str]], style: EyeStyle, gaze: Point = (0.0, 0.0)) -> None:
+    _paint_eye(grid, LEFT_EYE_COLUMN, style, gaze)
+    _paint_eye(grid, RIGHT_EYE_COLUMN, style, gaze)
 
 
-def _circle(centre: Point, radius: float, color: str, *, fill: str | None = None) -> Stroke:
-    return Stroke(_arc(centre, (radius, radius)), color, closed=True, fill=fill, circle=True)
+def _paint_mouth(grid: list[list[str]], open_level: float = 0.0) -> None:
+    """A level mouth, or (open_level > 0) one that drops open with the voice."""
+    height = 1 + round(2.0 * max(0.0, min(1.0, open_level)))
+    for step in range(height):
+        for column in range(MOUTH_LEFT, MOUTH_RIGHT + 1):
+            _put(grid, column, MOUTH_ROW + step, "M")
 
 
-def _looking(centre: Point, gaze: Point, reach: float) -> Point:
-    return (centre[0] + reach * gaze[0], centre[1] + reach * gaze[1])
+def _bob(tick: int, pixels: float = BOB_PIXELS, ticks: int = BOB_TICKS) -> float:
+    """The hover: a slow sine, a few pixels each way."""
+    return -pixels * math.sin(2 * math.pi * (tick % ticks) / ticks)
 
 
-def _round_eye(gaze: Point = (0.0, 0.0)) -> Eye:
-    """◕: a ring with its upper quarter lit, the lit part following the gaze."""
-
-    def draw(centre: Point, color: str) -> tuple[Stroke, ...]:
-        pupil_centre = _looking(centre, gaze, 6)
-        quarter = (pupil_centre,) + _arc(pupil_centre, (EYE_RADIUS - 7,) * 2, -100, -10, steps=8)
-        return (_circle(centre, EYE_RADIUS, color), Stroke(quarter, color, closed=True, fill=color))
-
-    return draw
+_Z = ("ZZZZ", "..Z.", ".Z..", "ZZZZ")
 
 
-def _watching_eye(gaze: Point = (0.0, 0.0), turn: float | None = None) -> Eye:
-    """⚆: a ring with a small ring inside, at the gaze or (dizzy) going round."""
-
-    def draw(centre: Point, color: str) -> tuple[Stroke, ...]:
-        if turn is None:
-            pupil_centre = _looking(centre, gaze, EYE_RADIUS - 12)
-        else:
-            angle = math.radians(turn)
-            reach = EYE_RADIUS - 12
-            pupil_centre = (centre[0] + reach * math.cos(angle), centre[1] + reach * math.sin(angle))
-        return (_circle(centre, EYE_RADIUS, color), _circle(pupil_centre, 7, color, fill=color))
-
-    return draw
-
-
-def _shut_eye(centre: Point, color: str) -> tuple[Stroke, ...]:
-    """A blink: a line across."""
-    centre_x, centre_y = centre
-    return (Stroke(((centre_x - EYE_RADIUS, centre_y), (centre_x + EYE_RADIUS, centre_y)), color),)
-
-
-def _sleepy_eye(centre: Point, color: str) -> tuple[Stroke, ...]:
-    """⇀ and ↼: a line with a barb on its inner end (the nose side)."""
-    centre_x, centre_y = centre
-    inward = 1 if centre_x < FACE_CENTRE[0] else -1
-    tip = (centre_x + inward * EYE_RADIUS, centre_y)
-    line = ((centre_x - inward * EYE_RADIUS, centre_y), tip)
-    barb = (tip, (tip[0] - inward * 12, centre_y - 10))
-    return (Stroke(line, color), Stroke(barb, color))
-
-
-def _half_eye(centre: Point, color: str) -> tuple[Stroke, ...]:
-    """≖: a heavy lid across, the eye's lower half showing under it."""
-    centre_x, centre_y = centre
-    lid = ((centre_x - EYE_RADIUS, centre_y), (centre_x + EYE_RADIUS, centre_y))
-    under = _arc((centre_x, centre_y + 2), (EYE_RADIUS - 8, EYE_RADIUS - 10), 0, 180, steps=12)
-    return (Stroke(lid, color), Stroke(under, color, closed=True, fill=color))
-
-
-def _star_eye(turn: float) -> Eye:
-    """✜: four lit petals around the middle, turning slowly."""
-
-    def draw(centre: Point, color: str) -> tuple[Stroke, ...]:
-        petals = []
-        for quarter in range(4):
-            angle = math.radians(turn + 90 * quarter)
-            petal_centre = (centre[0] + 14 * math.cos(angle), centre[1] + 14 * math.sin(angle))
-            petals.append(_circle(petal_centre, 7, color, fill=color))
-        return tuple(petals)
-
-    return draw
-
-
-def _cross_eye(centre: Point, color: str) -> tuple[Stroke, ...]:
-    """☓."""
-    centre_x, centre_y = centre
-    reach = EYE_RADIUS - 6
-    return (
-        Stroke(((centre_x - reach, centre_y - reach), (centre_x + reach, centre_y + reach)), color),
-        Stroke(((centre_x - reach, centre_y + reach), (centre_x + reach, centre_y - reach)), color),
-    )
-
-
-def _wide_eye(centre: Point, color: str) -> tuple[Stroke, ...]:
-    """°: small and high, as if the brows shot up."""
-    return (_circle((centre[0], centre[1] - 12), 11, color),)
-
-
-def _shades() -> tuple[Stroke, ...]:
-    """⌐■■: square dark lenses lit at the rim, a bridge, and the arm."""
-    left_x, eye_y = LEFT_EYE
-    right_x, _ = RIGHT_EYE
-    top = eye_y - EYE_RADIUS + 6
-    bottom = eye_y + EYE_RADIUS - 6
-    strokes = [
-        Stroke(_rectangle(centre_x - EYE_RADIUS, top, centre_x + EYE_RADIUS, bottom), BRIGHT, closed=True, fill=GLASS)
-        for centre_x in (left_x, right_x)
-    ]
-    strokes.append(Stroke(((left_x + EYE_RADIUS, top + 8), (right_x - EYE_RADIUS, top + 8)), BRIGHT))
-    arm = ((left_x - EYE_RADIUS, top + 2), (left_x - EYE_RADIUS - 16, top + 2), (left_x - EYE_RADIUS - 16, top + 14))
-    strokes.append(Stroke(arm, BRIGHT))
-    return tuple(strokes)
-
-
-def _smile(color: str) -> tuple[Stroke, ...]:
-    """‿‿: two shallow cups side by side."""
-    centre_x, centre_y = MOUTH
-    half = MOUTH_HALF_WIDTH / 2
-    return tuple(
-        Stroke(_arc((centre_x + side * half, centre_y), (half, 10), 0, 180, steps=12), color) for side in (-1, 1)
-    )
-
-
-def _flat(color: str, half_width: float = MOUTH_HALF_WIDTH * 0.8) -> tuple[Stroke, ...]:
-    """__ (or a short _)."""
-    centre_x, centre_y = MOUTH
-    return (Stroke(((centre_x - half_width, centre_y + 8), (centre_x + half_width, centre_y + 8)), color),)
-
-
-def _talking(level: float, tick: int, color: str) -> tuple[Stroke, ...]:
-    """◡◡ opening with the voice's loudness (0 to 1), never quite still."""
-    centre_x, centre_y = MOUTH
-    half = MOUTH_HALF_WIDTH / 2
-    depth = 4 + 18 * max(0.0, min(1.0, level)) + (tick % 2)
-    return tuple(
-        Stroke(_arc((centre_x + side * half, centre_y - 2), (half - 2, depth), 0, 180, steps=12), color, closed=True)
-        for side in (-1, 1)
-    )
-
-
-def _block(color: str) -> tuple[Stroke, ...]:
-    """▃▃: a lit bar, gritted."""
-    centre_x, centre_y = MOUTH
-    half = MOUTH_HALF_WIDTH * 0.7
-    bar = _rectangle(centre_x - half, centre_y, centre_x + half, centre_y + 14)
-    gap = ((centre_x, centre_y), (centre_x, centre_y + 14))
-    return (Stroke(bar, color, closed=True, fill=color), Stroke(gap, UNLIT))
-
-
-def _wobble(tick: int, color: str) -> tuple[Stroke, ...]:
-    """A wavy line that won't hold still."""
-    centre_x, centre_y = MOUTH
-    points = tuple(
-        (centre_x - MOUTH_HALF_WIDTH + step * 4, centre_y + 6 + 5 * math.sin(step * 0.9 + tick * 0.8))
-        for step in range(int(2 * MOUTH_HALF_WIDTH / 4) + 1)
-    )
-    return (Stroke(points, color),)
-
-
-def _snores(tick: int) -> tuple[Stroke, ...]:
-    """Small blocks drifting up over the right bracket, one after another."""
-    strokes = []
-    for place in range(3):
-        rise = (tick // 4 + place * 4) % 12
-        size = 4 + 2 * place
-        left = 182 + 12 * place
-        top = 40 - 2 * rise - 6 * place
-        strokes.append(Stroke(_rectangle(left, top, left + size, top + size), DIM, closed=True, fill=DIM))
-    return tuple(strokes)
-
-
-def _cool(tick: int) -> bool:
-    """Whether idle has its shades on: for COOL_FOR ticks out of every COOL_EVERY."""
-    return tick % COOL_EVERY >= COOL_EVERY - COOL_FOR
-
-
-def _face(eye: Eye, mouth: tuple[Stroke, ...], color: str, bracket: str = DIM) -> Expression:
-    eyes = eye(LEFT_EYE, color) + eye(RIGHT_EYE, color)
-    return Expression(_brackets(bracket) + eyes + mouth)
+def _snooze(tick: int) -> tuple[Glyph, ...]:
+    """A Z or two drifting up and to the right of the head, over and over."""
+    glyphs = []
+    for place in range(2):
+        step = (tick // 3 + place * 7) % 14
+        left = HEAD_LEFT + HEAD_WIDTH - 40 + 5 * step
+        top = HEAD_TOP + 44 - 7 * step - 24 * place
+        glyphs.append(Glyph(_Z, left, top, ICE, 3 + place))
+    return tuple(glyphs)
 
 
 def expression(
@@ -378,57 +307,114 @@ def expression(
     loudness while speaking (0 to 1), `gaze` is where the eyes look (-1 to 1
     each way, from the tilt), and `blinking` shuts open eyes for a frame.
     """
-    look = (max(-1.0, min(1.0, gaze[0])), max(-1.0, min(1.0, gaze[1])))
+    grid = _blank_grid()
+    bob = _bob(tick)
     match state:
         case State.IDLE:
-            if _cool(tick):
-                return Expression(_brackets() + _shades() + _flat(TEXT, 14))
-            return _face(_shut_eye if blinking else _round_eye(look), _smile(TEXT), TEXT)
+            _paint_eyes(grid, EyeStyle.SHUT if blinking else EyeStyle.OPEN, gaze)
+            _paint_mouth(grid)
+            accent = GOLD
         case State.LISTENING:
-            return _face(_shut_eye if blinking else _watching_eye(look), (), BLUE, BLUE)
+            _paint_eyes(grid, EyeStyle.SHUT if blinking else EyeStyle.OPEN, gaze)
+            _paint_mouth(grid)
+            accent = ICE
         case State.THINKING:
-            return _face(_star_eye(tick * 9), _smile(VIOLET), VIOLET)
+            # The eyes scan: the pupil slides side to side as it thinks.
+            scan = (math.sin(tick * 0.6), -0.4)
+            _paint_eyes(grid, EyeStyle.OPEN, scan)
+            _paint_mouth(grid)
+            accent = VIOLET
         case State.SPEAKING:
-            return _face(_shut_eye if blinking else _round_eye(look), _talking(level, tick, TEXT), TEXT)
+            _paint_eyes(grid, EyeStyle.SHUT if blinking else EyeStyle.OPEN, gaze)
+            _paint_mouth(grid, open_level=level)
+            accent = GOLD
         case State.ERROR:
-            return _face(_cross_eye, _smile(ERROR), ERROR, ERROR)
+            _paint_eyes(grid, EyeStyle.CROSS)
+            _paint_mouth(grid)
+            accent = PINK
         case State.LOW_BATTERY:
-            return _face(_half_eye, _flat(WARN), WARN)
+            _paint_eyes(grid, EyeStyle.TIRED)
+            _paint_mouth(grid)
+            return Expression(_freeze(grid), MINT, bob=_bob(tick, pixels=2.0), brightness=0.55)
         case State.SLEEPING:
-            asleep = _face(_sleepy_eye, _smile(DIM), DIM)
-            return Expression(asleep.strokes + _snores(tick))
+            _paint_eyes(grid, EyeStyle.SHUT)
+            _paint_mouth(grid)
+            return Expression(
+                _freeze(grid),
+                DIM,
+                bob=_bob(tick, pixels=SLEEP_BOB_PIXELS, ticks=SLEEP_BOB_TICKS) + SLEEP_SINK,
+                brightness=0.6,
+                glyphs=_snooze(tick),
+            )
         case State.DIZZY:
-            left = _watching_eye(turn=tick * 40)(LEFT_EYE, TEXT)
-            right = _watching_eye(turn=-tick * 40)(RIGHT_EYE, TEXT)
-            return Expression(_brackets() + left + right + _wobble(tick, TEXT))
+            # The eyes roll: the pupil goes round, and the head sways.
+            angle = tick * 0.8
+            _paint_eyes(grid, EyeStyle.OPEN, (math.cos(angle), math.sin(angle)))
+            _paint_mouth(grid, open_level=0.3)
+            return Expression(_freeze(grid), GOLD, bob=bob, sway=4.0 * math.sin(angle))
         case State.SURPRISED:
-            return _face(_wide_eye, _block(BRIGHT), BRIGHT)
+            _paint_eyes(grid, EyeStyle.WIDE)
+            _paint_mouth(grid, open_level=1.0)
+            return Expression(_freeze(grid), BRIGHT, bob=bob - 3.0)
         case State.PUZZLED:
-            # ◕‿≖: one eye open, one squinting; it didn't catch that.
-            left = _round_eye(look)(LEFT_EYE, WARN)
-            right = _half_eye(RIGHT_EYE, WARN)
-            return Expression(_brackets(WARN) + left + right + _talking(level, tick, WARN))
-    raise ValueError(f"no face for {state!r}")
+            # One eye open, one squinting: it did not quite catch that.
+            _paint_eye(grid, LEFT_EYE_COLUMN, EyeStyle.OPEN, gaze)
+            _paint_eye(grid, RIGHT_EYE_COLUMN, EyeStyle.TIRED, gaze)
+            _paint_mouth(grid)
+            return Expression(_freeze(grid), MINT, bob=bob, sway=2.0)
+        case _:
+            raise ValueError(f"no face for {state!r}")
+    return Expression(_freeze(grid), accent, bob=bob)
 
 
-# Rendering. The face is drawn on a coarse grid of PIXEL-sized pixels with no
-# smoothing, so lines step like pixel art, then blown up to the screen.
+def _freeze(grid: list[list[str]]) -> tuple[str, ...]:
+    return tuple("".join(row) for row in grid)
+
+
+# Rendering. The head grid becomes an image at art resolution, scaled up with
+# no smoothing, floated onto the background, then finished like a CRT tube.
+
+
+def _head_image(grid: tuple[str, ...], accent: str, brightness: float) -> Image.Image:
+    """The head at art resolution (one pixel a cell), transparent behind it."""
+    image = Image.new("RGBA", (GRID_COLUMNS, GRID_ROWS), (0, 0, 0, 0))
+    pixels = image.load()
+    for row_index, row in enumerate(grid):
+        for column_index, char in enumerate(row):
+            if char == ".":
+                continue
+            color = accent if char == "Y" else PALETTE.get(char)
+            if color is None:
+                continue
+            red, green, blue = _rgb(color)
+            if brightness != 1.0:
+                red = round(red * brightness)
+                green = round(green * brightness)
+                blue = round(blue * brightness)
+            pixels[column_index, row_index] = (red, green, blue, 255)
+    return image.resize((HEAD_WIDTH, HEAD_HEIGHT), Image.Resampling.NEAREST)
 
 
 @functools.cache
-def _pixel_grid() -> Image.Image:
-    """Darkens the last row and column of every big pixel, so each one shows.
+def _rgb(color: str) -> tuple[int, int, int]:
+    value = color.lstrip("#")
+    red, green, blue = (int(value[index : index + 2], 16) for index in (0, 2, 4))
+    return red, green, blue
 
-    Cached and shared between frames: only ever read, never drawn on.
-    """
-    mask = Image.new("RGB", (WIDTH, HEIGHT), "white")
-    draw = ImageDraw.Draw(mask)
-    seam = (190, 190, 190)
-    for column in range(PIXEL - 1, WIDTH, PIXEL):
-        draw.line([(column, 0), (column, HEIGHT)], fill=seam)
-    for row in range(PIXEL - 1, HEIGHT, PIXEL):
-        draw.line([(0, row), (WIDTH, row)], fill=seam)
-    return mask
+
+def _stamp_glyph(canvas: Image.Image, glyph: Glyph) -> None:
+    draw = ImageDraw.Draw(canvas)
+    red, green, blue = _rgb(glyph.color)
+    for row_index, row in enumerate(glyph.rows):
+        for column_index, char in enumerate(row):
+            if char in " .":
+                continue
+            left = glyph.left + column_index * glyph.cell
+            top = glyph.top + row_index * glyph.cell
+            draw.rectangle(
+                (left, top, left + glyph.cell - 1, top + glyph.cell - 1),
+                fill=(red, green, blue),
+            )
 
 
 @functools.cache
@@ -439,82 +425,78 @@ def _vignette() -> Image.Image:
     return Image.merge("RGB", (shade, shade, shade))
 
 
-def _on_grid(points: Iterable[Point]) -> list[Point]:
-    return [(x / PIXEL, y / PIXEL) for x, y in points]
+# The glow: a soft halo in the frame's accent colour, so the pixel head still
+# reads as lit phosphor without losing its blocky edges.
+GLOW_RADIUS = CELL * 0.5
+GLOW_STRENGTH = 0.45
 
 
-def _grid_box(stroke: Stroke) -> list[float]:
-    """A circle's bounding box on the grid, from its outline's points."""
-    return [edge / PIXEL for edge in stroke.bounds()]
-
-
-def _draw_glass(frame: Expression) -> Image.Image:
-    """The background with the shades' dark glass on it: never lit, never bloomed."""
-    image = Image.new("RGB", GRID_SIZE, BACKGROUND)
-    draw = ImageDraw.Draw(image)
-    for stroke in frame.strokes:
-        if stroke.fill == GLASS:
-            if stroke.circle:
-                draw.ellipse(_grid_box(stroke), fill=GLASS)
-            else:
-                draw.polygon(_on_grid(stroke.points), fill=GLASS)
-    return image
-
-
-def _draw_beam(frame: Expression) -> Image.Image:
-    """Everything the beam lights, LINE_PIXELS big pixels wide: lines and lit fills."""
-    beam = Image.new("RGB", GRID_SIZE, "black")
-    draw = ImageDraw.Draw(beam)
-    for stroke in frame.strokes:
-        points = _on_grid(stroke.points)
-        if stroke.fill and stroke.fill != GLASS:
-            draw.polygon(points, fill=stroke.fill)
-        if stroke.circle:
-            draw.ellipse(_grid_box(stroke), outline=stroke.color, width=LINE_PIXELS)
-        elif stroke.closed:
-            # An outline has no start or end, so no nub where a line would
-            # close; a repeated last point would still make one.
-            if len(points) > 2 and points[-1] == points[0]:
-                points.pop()
-            draw.polygon(points, outline=stroke.color, width=LINE_PIXELS)
-        else:
-            draw.line(points, fill=stroke.color, width=LINE_PIXELS, joint="curve")
-    return beam
-
-
-# The bloom's width (in big pixels) and strength: tight and soft, so the face
-# meets the bubble's crisp text halfway (the user, 2026-12-18; was 1.1, 1.3).
-BLOOM_RADIUS = 0.7
-BLOOM_STRENGTH = 0.8
-
-
-def _bloom(beam: Image.Image) -> Image.Image:
-    """A halo about a pixel wide around the lines, blocky like the lines."""
-    halo = beam.filter(ImageFilter.GaussianBlur(BLOOM_RADIUS))
-    return ImageChops.screen(beam, ImageEnhance.Brightness(halo).enhance(BLOOM_STRENGTH))
+def _glow(lit: Image.Image, accent: str) -> Image.Image:
+    """A soft accent-tinted bloom around whatever is lit this frame."""
+    halo = lit.convert("L").filter(ImageFilter.GaussianBlur(GLOW_RADIUS))
+    red, green, blue = _rgb(accent)
+    tint = ImageChops.multiply(
+        Image.merge("RGB", (halo, halo, halo)),
+        Image.new("RGB", lit.size, (red, green, blue)),
+    )
+    return ImageChops.screen(lit, ImageEnhance.Brightness(tint).enhance(GLOW_STRENGTH))
 
 
 class Screen:
-    """Draws frames, each keeping a faded copy of the last: the phosphor's afterglow."""
+    """Draws frames, each keeping a faded copy of the last: the phosphor's afterglow.
 
-    AFTERGLOW = 0.15  # was 0.25: less smear when the face moves
+    With no afterglow a frame depends only on its Expression, and the face
+    cycles through a small set of them (bob positions times moods), so
+    finished frames are cached: after the first lap a frame costs nothing.
+    """
+
+    AFTERGLOW = 0.12  # a faint trail, kept low so the moving head does not smear
+    CACHE_FRAMES = 128  # about 26 MB at most (200 KB a frame); the face uses fewer
 
     def __init__(self, settings: FaceSettings | None = None) -> None:
         self.settings = settings or FaceSettings()
-        self._last_beam: Image.Image | None = None
+        self._last_lit: Image.Image | None = None
+        self._finished: OrderedDict[Expression, Image.Image] = OrderedDict()
+
+    def _lit(self, frame: Expression) -> Image.Image:
+        """Everything the screen lights this frame, on black: head and glyphs."""
+        lit = Image.new("RGB", (WIDTH, HEIGHT), "black")
+        if frame.grid:
+            head = _head_image(frame.grid, frame.accent, frame.brightness)
+            left = HEAD_LEFT + round(frame.sway)
+            top = HEAD_TOP + round(frame.bob)
+            lit.paste(head, (left, top), head)
+        for glyph in frame.glyphs:
+            _stamp_glyph(lit, glyph)
+        return lit
+
+    def _finish(self, shown: Image.Image, accent: str) -> Image.Image:
+        if self.settings.glow:
+            shown = _glow(shown, accent)
+        image = ImageChops.screen(Image.new("RGB", (WIDTH, HEIGHT), BACKGROUND), shown)
+        return ImageChops.multiply(image, _vignette())
 
     def draw(self, frame: Expression) -> Image.Image:
-        beam = _draw_beam(frame)
-        if self.settings.afterglow and self._last_beam is not None:
-            fading = ImageEnhance.Brightness(self._last_beam).enhance(self.AFTERGLOW)
-            beam = ImageChops.lighter(beam, fading)
-        self._last_beam = beam
-        lit = _bloom(beam) if self.settings.glow else beam
-        # Screen, not lighter: the dark glass stays darker than the background.
-        small = ImageChops.screen(_draw_glass(frame), lit)
-        image = small.resize((WIDTH, HEIGHT), Image.Resampling.NEAREST)
-        image = ImageChops.multiply(image, _vignette())
-        return ImageChops.multiply(image, _pixel_grid())
+        """The frame as the screen shows it. Read only: it may be cached."""
+        if not self.settings.afterglow:
+            # The screen shows offsets in whole pixels: key on those.
+            frame = dataclasses.replace(frame, bob=round(frame.bob), sway=round(frame.sway))
+            cached = self._finished.get(frame)
+            if cached is None:
+                cached = self._finish(self._lit(frame), frame.accent)
+                self._finished[frame] = cached
+                if len(self._finished) > self.CACHE_FRAMES:
+                    self._finished.popitem(last=False)
+            else:
+                self._finished.move_to_end(frame)
+            return cached
+        lit = self._lit(frame)
+        shown = lit
+        if self._last_lit is not None:
+            fading = ImageEnhance.Brightness(self._last_lit).enhance(self.AFTERGLOW)
+            shown = ImageChops.lighter(lit, fading)
+        self._last_lit = lit
+        return self._finish(shown, frame.accent)
 
 
 def render(frame: Expression, settings: FaceSettings | None = None) -> Image.Image:

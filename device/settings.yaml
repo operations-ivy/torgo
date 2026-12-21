@@ -1,8 +1,9 @@
 face:
   # A soft bloom around the lines, like a CRT's phosphor.
   glow: true
-  # Each frame keeps a faded copy of the last, as phosphor does.
-  afterglow: true
+  # Each frame keeps a faded copy of the last, as phosphor does. Off: with
+  # it on, every frame is rendered afresh, too slow for ten a second.
+  afterglow: false
 daemon:
   # PiSugar's Whisplay Python runtime, from the driver's clone.
   whisplay_runtime: ~/Whisplay/runtime
