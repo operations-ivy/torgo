@@ -8,6 +8,8 @@ Settings come from the environment:
   VOICE           Piper's voice (default en_GB-cori-high)
   CLAUDE_MODEL    (default haiku)
   PORT            (default 8080)
+  PROMETHEUS_URL, LOKI_URL, NOTES_DIR, GITHUB_TOKEN, GITHUB_OWNER
+                  what Claude can look up (homelab/__main__.py); none by default
   TORGO_LOG_EXCHANGES  "true" logs every question and answer (off by default;
                   on for a while to review torgo's answers)
 """
@@ -20,7 +22,7 @@ import brick_observe.flask
 
 brick_observe.init("torgo-gateway")
 
-from .answering import Brain  # noqa: E402
+from .answering import Brain, homelab_config  # noqa: E402
 from .context import ContextStore  # noqa: E402
 from .models import ensure_voice  # noqa: E402
 from .hearing import Ears  # noqa: E402
@@ -42,7 +44,11 @@ def main() -> None:
     ears = Ears(str(model_dir / "whisper"), os.environ.get("WHISPER_MODEL", "small.en"))
     voice = Voice(str(voices_dir), voice_name)
     context = ContextStore(Path(os.environ.get("DATA_DIR", "/data")) / "context.md")
-    brain = Brain(model=os.environ.get("CLAUDE_MODEL", "haiku"), context=context.file)
+    brain = Brain(
+        model=os.environ.get("CLAUDE_MODEL", "haiku"),
+        context=context.file,
+        homelab=homelab_config(os.environ),
+    )
     port = int(os.environ.get("PORT", "8080"))
     log.info("listening on port %d", port)
     record = forget

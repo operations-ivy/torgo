@@ -1,6 +1,7 @@
 # In: torgo and the page through Traefik, and Prometheus. Out: DNS, traces to
-# the collector, and HTTPS to the internet only (Anthropic's API for the
-# answers; Hugging Face and GitHub for the models on the first start): never
+# the collector, Prometheus and Loki for the homelab's tools, and HTTPS to the
+# internet only (Anthropic's API for the answers; GitHub for the notes and the
+# issues; Hugging Face and GitHub for the models on the first start): never
 # the LAN.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -36,6 +37,20 @@ spec:
         matchLabels: {kubernetes.io/metadata.name: monitoring}
     ports:
     - {protocol: TCP, port: 4317}
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: monitoring}
+      podSelector:
+        matchLabels: {app.kubernetes.io/name: prometheus}
+    ports:
+    - {protocol: TCP, port: 9090}
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: monitoring}
+      podSelector:
+        matchLabels: {app.kubernetes.io/name: loki}
+    ports:
+    - {protocol: TCP, port: 3100}
   - to:
     - ipBlock:
         cidr: 0.0.0.0/0
