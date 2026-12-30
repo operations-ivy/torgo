@@ -7,7 +7,7 @@ kind: Kustomization
 # one line here (plus the version in gateway/pyproject.toml and
 # gateway/torgo_gateway/__init__.py). Argo's sync prunes: every manifest is
 # listed here. The Claude token is a SealedSecret in brick-k8s-secrets
-# (torgo/), not here.
+# (torgo/), not here; so is the GitHub token (torgo-github).
 
 resources:
   - namespace.yaml
@@ -20,4 +20,4 @@ resources:
 
 images:
   - name: whitepatrick/torgo-gateway
-    newTag: 0.1.4
+    newTag: 0.2.0

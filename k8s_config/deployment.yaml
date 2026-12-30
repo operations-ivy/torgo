@@ -1,6 +1,7 @@
 # torgo's gateway: torgo posts what it heard, and gets Claude's answer back
-# spoken, sentence by sentence (Whisper, `claude -p` with Haiku and no tools,
-# Piper). Also the context page at torgo.brick.nozdormu.cloud.
+# spoken, sentence by sentence (Whisper, `claude -p` with Haiku, Piper). Claude's
+# only tools are the homelab's (torgo_gateway/homelab): Prometheus, Loki, the
+# notes and GitHub issues. Also the context page at torgo.brick.nozdormu.cloud.
 # On bricktop (amd64, the CPU for Whisper); one pod, the volume is
 # ReadWriteOnce, so Recreate.
 apiVersion: apps/v1
@@ -54,6 +55,20 @@ spec:
           value: en_GB-cori-high
         - name: CLAUDE_MODEL
           value: haiku
+        # What Claude can look up. No Kubernetes token and no SSH: hosts and
+        # services come from Prometheus, logs from Loki.
+        - name: PROMETHEUS_URL
+          value: "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090"
+        - name: LOKI_URL
+          value: "http://loki.monitoring.svc.cluster.local:3100"
+        - name: NOTES_DIR
+          value: /notes/clone/current
+        - name: GITHUB_OWNER
+          value: operations-ivy
+        # Without it the issue tools aren't offered; the rest works.
+        - name: GITHUB_TOKEN
+          valueFrom:
+            secretKeyRef: {name: torgo-github, key: token, optional: true}
         - name: OTEL_EXPORTER_OTLP_ENDPOINT
           value: "http://otel-collector-opentelemetry-collector.monitoring.svc.cluster.local:4317"
         - name: LOG_FORMAT
@@ -80,6 +95,43 @@ spec:
           mountPath: /srv
         - name: tmp
           mountPath: /tmp
+        - name: notes
+          mountPath: /notes
+          readOnly: true
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+      # Keeps a clone of the notes (homelab-context, private) at /notes/clone/current.
+      - name: notes
+        image: registry.k8s.io/git-sync/git-sync:v4.8.1@sha256:6eabb33faf08810811756f364a8e2ec9a3a2622363352e469f7bef78cc2294f5
+        args:
+        - --repo=https://github.com/operations-ivy/homelab-context.git
+        - --ref=main
+        - --depth=1
+        # A folder git-sync makes, so it owns it: git refuses the volume's own root (root's).
+        - --root=/notes/clone
+        - --link=current
+        - --period=5m
+        # Keep trying: the notes being out of reach mustn't take torgo down.
+        - --max-failures=-1
+        - --username=torgo
+        - --password-file=/secret/token
+        env:
+        - name: HOME
+          value: /tmp
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {memory: 256Mi}
+        volumeMounts:
+        - name: notes
+          mountPath: /notes
+        - name: notes-tmp
+          mountPath: /tmp
+        - name: github
+          mountPath: /secret
+          readOnly: true
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
@@ -93,3 +145,15 @@ spec:
       - name: tmp
         emptyDir:
           sizeLimit: 512Mi
+      - name: notes
+        emptyDir:
+          sizeLimit: 256Mi
+      - name: notes-tmp
+        emptyDir:
+          sizeLimit: 64Mi
+      # A fine-grained token: homelab-context's contents (read), issues (read
+      # and write). SealedSecret in brick-k8s-secrets (torgo/).
+      - name: github
+        secret:
+          secretName: torgo-github
+          optional: true

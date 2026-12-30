@@ -14,8 +14,30 @@ Hold the button and talk; torgo answers out loud.
 - **One device:** torgo is the brain and the only thing on the network.
   The ESP32 talks to it over USB serial, both ways.
 - **The gateway** (a pod on bricktop): speech to text (faster-whisper),
-  the answer (`claude -p` on the owner's Claude subscription, Haiku, no
-  tools) and text to speech (Piper), sentence by sentence.
+  the answer (`claude -p` on the owner's Claude subscription, Haiku) and
+  text to speech (Piper), sentence by sentence.
+
+## What it can look up
+
+Claude's built-in tools are all off. What it has is one small MCP server,
+`gateway/torgo_gateway/homelab/`, started for each question:
+
+| Tools | From |
+| --- | --- |
+| `list_hosts`, `get_host`, `check_services`, `list_alerts` | Prometheus |
+| `read_logs` (cluster nodes' journals, services' pods) | Loki |
+| `search_notes`, `read_note` | a clone of the private notes repo (git-sync) |
+| `find_issues`, `read_issue`, `open_issue`, `comment_on_issue`, `update_issue` | GitHub |
+
+GitHub issues are the only thing it can change: at most two changes a
+question, nothing deleted, no body replaced. Text for a public repo is refused
+if it holds a private address, a MAC, an email address or a token, and on
+public repos only the owner's own issues and comments are read. It has no SSH
+key and no Kubernetes token. A part whose setting is missing
+(`homelab/__main__.py`) isn't offered.
+
+The gateway has no login: anyone on the LAN who can reach it can ask it these
+things.
 
 ## Layout
 

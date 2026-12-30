@@ -3,7 +3,7 @@ import subprocess
 import pytest
 
 from torgo_gateway import answering
-from torgo_gateway.answering import AnswerFailed, Brain, Exchange, Memory, command, prompt
+from torgo_gateway.answering import AnswerFailed, Brain, Exchange, Memory, command, homelab_config, prompt
 
 
 def test_the_command_has_no_tools_settings_or_sessions():
@@ -111,3 +111,27 @@ def test_a_failed_answer_is_not_remembered(monkeypatch):
     with pytest.raises(AnswerFailed):
         brain.answer("tallest?")
     assert brain.memory.recent() == []
+
+
+def test_without_settings_there_is_no_homelab():
+    assert homelab_config({}) is None
+    assert homelab_config({"GITHUB_OWNER": "someone"}) is None
+    argv = command("hi", model="haiku", persona="be brief")
+    assert "--mcp-config" not in argv
+    assert "no tools" in argv[argv.index("--system-prompt") + 1]
+
+
+def test_the_homelab_server_is_the_only_thing_allowed():
+    config = homelab_config({"PROMETHEUS_URL": "http://prometheus", "GITHUB_TOKEN": "the-token"})
+    argv = command("hi", model="haiku", persona="be brief", homelab=config)
+    assert argv[argv.index("--tools") + 1] == ""
+    assert argv[argv.index("--allowedTools") + 1] == "mcp__homelab"
+    assert argv[argv.index("--allowedTools") + 2].startswith("--")
+    assert "--strict-mcp-config" in argv
+    assert argv[-1] == "hi"
+
+
+def test_secrets_stay_off_the_command_line():
+    config = homelab_config({"GITHUB_TOKEN": "the-token"})
+    assert "the-token" not in config
+    assert "${GITHUB_TOKEN}" in config
