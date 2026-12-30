@@ -68,11 +68,12 @@ class Loki:
         try:
             response = self._client.get("/loki/api/v1/query_range", params=params)
             response.raise_for_status()
-        except httpx.HTTPError as error:
+            streams = response.json()["data"]["result"]
+        except (httpx.HTTPError, ValueError) as error:
             raise Unavailable(f"Loki didn't answer: {error}") from error
         entries = [
             (int(nanoseconds), _origin(stream["stream"]), text)
-            for stream in response.json()["data"]["result"]
+            for stream in streams
             for nanoseconds, text in stream["values"]
         ]
         entries.sort(key=lambda entry: entry[0], reverse=True)

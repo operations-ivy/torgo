@@ -8,6 +8,7 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
 from torgo_gateway.homelab import names
+from torgo_gateway.homelab.__main__ import from_environment
 from torgo_gateway.homelab.github import MOST_WRITES, GitHub, Refused
 from torgo_gateway.homelab.loki import MOST_LINES, Loki, Source, logql
 from torgo_gateway.homelab.notes import NoSuchNote, Notes
@@ -336,3 +337,35 @@ def test_only_configured_parts_are_offered(notes, github):
         "comment_on_issue",
         "update_issue",
     }
+
+
+def test_a_token_without_an_owner_leaves_only_the_issues_out(tmp_path):
+    assert tools(from_environment({"GITHUB_TOKEN": "a", "NOTES_DIR": str(tmp_path)})) == {
+        "search_notes",
+        "read_note",
+    }
+
+
+def test_an_error_page_is_told_plainly():
+    page = client(lambda request: httpx.Response(502, text="<html>"))
+    with pytest.raises(Refused, match="502"):
+        GitHub(page, OWNER).repos()
+    page = client(lambda request: httpx.Response(200, text="<html>"))
+    with pytest.raises(Unavailable):
+        Prometheus(page).query("up")
+    with pytest.raises(Unavailable):
+        Loki(page).lines("{}", 5)
+
+
+def test_logs_of_a_name_in_two_namespaces_ask_which():
+    twice = prometheus(
+        {
+            "kube_deployment_spec": [
+                ({"namespace": "games", "deployment": "web"}, 1),
+                ({"namespace": "photos", "deployment": "web"}, 1),
+            ]
+        }
+    )
+    server = build(prometheus=twice, loki=Loki(client(lambda request: httpx.Response(500))))
+    with pytest.raises(ToolError, match="games, photos"):
+        call(server, "read_logs", service="web")

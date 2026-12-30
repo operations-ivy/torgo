@@ -31,7 +31,7 @@ PERSONA = (
     "Answer the question first. Character is a few words at most, and never remark on "
     "whether a question is on-topic. "
     "Earlier exchanges, when there are any, come before the question: use them to "
-    "follow what is meant, and don't repeat yourself. "
+    "follow what is meant, and don't repeat yourself."
 )
 NO_TOOLS = (
     "You have no tools, no internet and no live readings of anything. If asked for a "
@@ -138,7 +138,8 @@ def command(
     if homelab is not None:
         argv += ["--mcp-config", homelab, "--allowedTools", "mcp__homelab"]
     # After those two, which would take the question as one more value.
-    argv += ["--system-prompt", persona + (NO_TOOLS if homelab is None else TOOLS)]
+    rules = NO_TOOLS if homelab is None else TOOLS
+    argv += ["--system-prompt", f"{persona} {rules}"]
     if context is not None:
         # A file, not an argument: one argument can't be over 128 KB.
         argv += ["--append-system-prompt-file", str(context)]

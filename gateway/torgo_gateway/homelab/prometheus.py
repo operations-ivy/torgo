@@ -11,7 +11,7 @@ from .wording import ago, duration
 # node-exporter's targets: the cluster's DaemonSet, and one job per other host.
 _HOST_JOBS = 'job=~"node-exporter|.+-node"'
 
-# One value a host; {jobs} is _HOST_JOBS.
+# One value a host; %s is _HOST_JOBS.
 _HOST_QUERIES = {
     "cpu": '100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle",%s}[5m])))',
     "memory": "100 * (1 - node_memory_MemAvailable_bytes{%s} / node_memory_MemTotal_bytes)",
@@ -96,9 +96,9 @@ class Prometheus:
         try:
             response = self._client.get("/api/v1/query", params={"query": promql})
             response.raise_for_status()
-        except httpx.HTTPError as error:
+            results = response.json()["data"]["result"]
+        except (httpx.HTTPError, ValueError) as error:
             raise Unavailable(f"Prometheus didn't answer: {error}") from error
-        results = response.json()["data"]["result"]
         return [Sample(result["metric"], float(result["value"][1])) for result in results]
 
     # Hosts

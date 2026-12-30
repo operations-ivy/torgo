@@ -20,6 +20,9 @@ _COMMON = frozenset(
     "s tell that the there this to was we what when where which who why will with you".split()
 )
 
+# A host's older names, by any name it has or had.
+_OLD_NAMES = {names.slug(called): olds for name, olds in names.HOSTS.items() for called in (name, *olds)}
+
 
 class NoSuchNote(LookupError):
     """No file or section by that name."""
@@ -79,9 +82,7 @@ def _wanted(query: str) -> set[str]:
     for size in (3, 2, 1):
         for start in range(len(words) - size + 1):
             said = names.slug(" ".join(words[start : start + size]))
-            for name, olds in names.HOSTS.items():
-                if said in map(names.slug, (name, *olds)):
-                    wanted.update(old for old in olds if "-" not in old)
+            wanted.update(old for old in _OLD_NAMES.get(said, ()) if "-" not in old)
     return wanted
 
 
@@ -129,7 +130,7 @@ class Notes:
         return [passage for points, passage in ranked[:most] if points > 0]
 
     def read(self, file: str, section: str = "") -> str:
-        """One section of a file, or the file's list of sections when none is named."""
+        """One section of a file; with none named, the whole file, or its sections if it's long."""
         files = self.files()
         known = {Path(name).stem: name for name in files} | {name: name for name in files}
         name = known.get(file) or known.get(file.removesuffix(".md"))

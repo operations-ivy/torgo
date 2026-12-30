@@ -12,6 +12,7 @@ What keeps a misheard question, or text planted in a log line, from doing harm:
 
 import re
 from dataclasses import dataclass
+from typing import Any
 
 import httpx
 
@@ -50,13 +51,17 @@ class GitHub:
         self._owner = owner
         self._writes = 0
 
-    def _call(self, method: str, path: str, **options: object) -> object:
+    def _call(self, method: str, path: str, **options: Any) -> Any:
         try:
             response = self._client.request(method, path, **options)
         except httpx.HTTPError as error:
             raise Refused(f"GitHub didn't answer: {error}") from error
         if response.is_error:
-            raise Refused(f"GitHub refused ({response.status_code}): {response.json().get('message', '')}")
+            try:
+                reason = response.json().get("message", "")
+            except ValueError:  # an error page that isn't JSON
+                reason = response.reason_phrase
+            raise Refused(f"GitHub refused ({response.status_code}): {reason}")
         return response.json()
 
     def _write(self, method: str, path: str, body: dict[str, object]) -> dict:

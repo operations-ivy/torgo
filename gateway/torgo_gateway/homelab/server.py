@@ -109,9 +109,17 @@ def _add_cluster(server: MCPServer, prometheus: Prometheus) -> None:
         return "\n".join(
             [
                 *(str(one) for one in workloads if matches(one.namespace, one.name)),
-                *(f"{'/'.join(key)} (CronJob): {state}" for key, state in cronjobs.items() if matches(*key)),
+                *(
+                    f"{namespace}/{called} (CronJob): {state}"
+                    for (namespace, called), state in cronjobs.items()
+                    if matches(namespace, called)
+                ),
                 *(f"Argo CD app {app}: {state}" for app, state in apps.items() if wanted in names.slug(app)),
-                *(f"{key[1]} restarts in the last day: {count}" for key, count in restarts.items() if matches(*key)),
+                *(
+                    f"{pod} restarts in the last day: {count}"
+                    for (namespace, pod), count in restarts.items()
+                    if matches(namespace, pod)
+                ),
             ]
         )
 
@@ -131,9 +139,11 @@ def _add_logs(server: MCPServer, loki: Loki, prometheus: Prometheus) -> None:
         workloads = prometheus.workloads()
         if namespace := names.closest(service, {one.namespace for one in workloads}):
             return Source(namespace=namespace)
-        by_name = {one.name: one for one in workloads}
-        if called := names.closest(service, by_name):
-            return Source(namespace=by_name[called].namespace, workload=called)
+        if called := names.closest(service, {one.name for one in workloads}):
+            homes = sorted({one.namespace for one in workloads if one.name == called})
+            if len(homes) > 1:
+                raise ToolError(f"{called} runs in several namespaces: ask for one of {', '.join(homes)}")
+            return Source(namespace=homes[0], workload=called)
         raise ToolError(f"no service called {service}; check_services lists them")
 
     @server.tool()
