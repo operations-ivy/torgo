@@ -14,7 +14,8 @@ Hold the button and talk; torgo answers out loud.
 - **One device:** torgo is the brain and the only thing on the network.
   The ESP32 talks to it over USB serial, both ways.
 - **The gateway** (a pod on bricktop): speech to text (faster-whisper),
-  the answer (`claude -p` on the owner's Claude subscription, Haiku) and text to speech (Piper), sentence by sentence.
+  the answer (`claude -p` on the owner's Claude subscription, Haiku) and
+  text to speech (Piper), sentence by sentence.
 
 ## What it can look up
 
