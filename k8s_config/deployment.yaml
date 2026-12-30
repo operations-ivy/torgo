@@ -62,7 +62,7 @@ spec:
         - name: LOKI_URL
           value: "http://loki.monitoring.svc.cluster.local:3100"
         - name: NOTES_DIR
-          value: /notes/current
+          value: /notes/clone/current
         - name: GITHUB_OWNER
           value: operations-ivy
         # Without it the issue tools aren't offered; the rest works.
@@ -103,14 +103,15 @@ spec:
           readOnlyRootFilesystem: true
           capabilities:
             drop: [ALL]
-      # Keeps a clone of the notes (homelab-context, private) at /notes/current.
+      # Keeps a clone of the notes (homelab-context, private) at /notes/clone/current.
       - name: notes
         image: registry.k8s.io/git-sync/git-sync:v4.8.1@sha256:6eabb33faf08810811756f364a8e2ec9a3a2622363352e469f7bef78cc2294f5
         args:
         - --repo=https://github.com/operations-ivy/homelab-context.git
         - --ref=main
         - --depth=1
-        - --root=/notes
+        # A folder git-sync makes, so it owns it: git refuses the volume's own root (root's).
+        - --root=/notes/clone
         - --link=current
         - --period=5m
         # Keep trying: the notes being out of reach mustn't take torgo down.
